@@ -1,6 +1,7 @@
 import { createFileRoute, useParams } from "@tanstack/react-router";
 import type { Condition } from "fhir/r4";
 import { ClinicalTable } from "@/components/clinical-table";
+import { QueryError } from "@/components/query-error";
 import { Badge } from "@/components/ui/badge";
 import { useConditions } from "@/hooks/use-clinical-api";
 import {
@@ -25,15 +26,13 @@ function ConditionsList() {
   if (isError) {
     return (
       <div className="p-6">
-        <p className="text-sm text-destructive">
-          {error instanceof Error ? error.message : "Failed to load conditions"}
-        </p>
+        <QueryError error={error} fallback="Failed to load conditions" />
       </div>
     );
   }
 
   return (
-    <div className="p-6 max-w-6xl">
+    <div className="p-6">
       <h2 className="text-base font-semibold mb-3">
         Conditions
         {!isLoading && data?.total !== undefined && (

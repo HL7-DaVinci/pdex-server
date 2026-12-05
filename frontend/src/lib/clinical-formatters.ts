@@ -62,6 +62,12 @@ export function formatClinicalDate(dateStr?: string): string {
     return `${month}/${year}`;
   }
 
+  // new Date("YYYY-MM-DD") is midnight UTC, which is the day before in a time zone west of UTC
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    const [year, month, day] = dateStr.split("-");
+    return `${month}/${day}/${year}`;
+  }
+
   const date = new Date(dateStr);
   if (Number.isNaN(date.getTime())) return dateStr;
 
@@ -69,6 +75,24 @@ export function formatClinicalDate(dateStr?: string): string {
     month: "2-digit",
     day: "2-digit",
     year: "numeric",
+  });
+}
+
+/**
+ * Format a FHIR instant as a local date and time with the time zone.
+ */
+export function formatInstant(value?: string): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString("en-US", {
+    month: "2-digit",
+    day: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    timeZoneName: "short",
   });
 }
 

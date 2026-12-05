@@ -2,8 +2,11 @@ package com.lantanagroup.pdex.scopes;
 
 import com.lantanagroup.pdex.auth.BearerTokenInterceptor;
 import ca.uhn.fhir.context.FhirContext;
+import ca.uhn.fhir.jpa.api.dao.DaoRegistry;
 import ca.uhn.fhir.rest.api.RestOperationTypeEnum;
 import ca.uhn.fhir.rest.api.server.RequestDetails;
+import ca.uhn.fhir.rest.api.server.SystemRequestDetails;
+import ca.uhn.fhir.rest.server.exceptions.BaseServerResponseException;
 import ca.uhn.fhir.rest.server.exceptions.ForbiddenOperationException;
 import ca.uhn.fhir.rest.server.interceptor.auth.AuthorizationInterceptor;
 import ca.uhn.fhir.rest.server.interceptor.auth.IAuthRule;
@@ -21,18 +24,23 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 import org.hl7.fhir.instance.model.api.IBaseReference;
+import org.hl7.fhir.instance.model.api.IBaseResource;
 import org.hl7.fhir.instance.model.api.IIdType;
 
 /**
  * Checks the SMART scopes of the verified token against the resource type and the action of each FHIR request. A
  * patient scope also limits the request to the Patient compartment of the patient claim. A request with no verified
- * claims passes with no check. A direct request for an operation passes only when allowsOperation accepts it.
+ * claims passes with no check. A direct request for an operation passes only when allowsOperation accepts it. A
+ * patient scope also reads a Provenance whose targets are all records of the patient claim. A patient scope with the
+ * letter r also reads an Organization, a Practitioner, a PractitionerRole, a Location, or a Medication by its id.
  */
 public class ScopeAuthorizationInterceptor extends AuthorizationInterceptor {
 
 	private static final String DENIED = "The token does not allow this request";
 	private static final Set<RestOperationTypeEnum> READ_OPERATIONS =
 			EnumSet.of(RestOperationTypeEnum.READ, RestOperationTypeEnum.VREAD, RestOperationTypeEnum.HISTORY_INSTANCE);
+	private static final Set<String> READ_BY_ID_TYPES =
+			Set.of("Organization", "Practitioner", "PractitionerRole", "Location", "Medication");
 	private static final Set<RestOperationTypeEnum> SEARCH_OPERATIONS = EnumSet.of(
 			RestOperationTypeEnum.SEARCH_TYPE,
 			RestOperationTypeEnum.SEARCH_SYSTEM,
@@ -45,10 +53,12 @@ public class ScopeAuthorizationInterceptor extends AuthorizationInterceptor {
 			RestOperationTypeEnum.EXTENDED_OPERATION_INSTANCE);
 
 	private final FhirContext context;
+	private final DaoRegistry daoRegistry;
 
-	public ScopeAuthorizationInterceptor(FhirContext context) {
+	public ScopeAuthorizationInterceptor(FhirContext context, DaoRegistry daoRegistry) {
 		super(PolicyEnum.DENY);
 		this.context = context;
+		this.daoRegistry = daoRegistry;
 	}
 
 	/** Runs one time for each HTTP request. The entries of a transaction or a batch use the same list. */
@@ -71,6 +81,12 @@ public class ScopeAuthorizationInterceptor extends AuthorizationInterceptor {
 		IAuthRuleBuilder rules = new RuleBuilder();
 		Tester searches =
 				new Tester(request -> conditionSearchable(request, scopes) && referencesSearchable(request, scopes));
+		IIdType owner = owner(claims);
+		// HAPI puts a Provenance in the Patient compartment when one target is the owner, so the compartment rule of a
+		// patient scope also checks each target.
+		Tester ownProvenance = new Tester(request -> request.resource == null
+				|| !"Provenance".equals(context.getResourceType(request.resource))
+				|| targetsBelongTo(request.resource, owner));
 		for (SmartScope scope : scopes) {
 			if (!"*".equals(scope.type()) && !resourceTypes.contains(scope.type())) {
 				continue;
@@ -78,7 +94,28 @@ public class ScopeAuthorizationInterceptor extends AuthorizationInterceptor {
 			// allow() with no name returns one shared builder, and its write() and create() share one rule builder.
 			String letters = scope.permissions();
 			if (letters.contains("r") || letters.contains("s")) {
-				addRule(rules.allow(scope.toString()).read(), scope, claims, List.of(new ReadTester(letters)));
+				addRule(rules.allow(scope.toString()).read(), scope, claims, "patient".equals(scope.prefix())
+						? List.of(new ReadTester(letters), ownProvenance)
+						: List.of(new ReadTester(letters)));
+			}
+			if ("patient".equals(scope.prefix())
+					&& owner != null
+					&& ("*".equals(scope.type()) || "Provenance".equals(scope.type()))
+					&& (letters.contains("r") || letters.contains("s"))) {
+				IAuthRuleBuilderRuleOpClassifierFinished provenance =
+						rules.allow(scope + " Provenance").read().resourcesOfType("Provenance").withAnyId();
+				provenance.withTester(new ReadTester(letters));
+				provenance.withTester(new Tester(request -> request.resource == null
+						? readsOneProvenance(request)
+						: targetsBelongTo(request.resource, owner)));
+			}
+			if ("patient".equals(scope.prefix()) && owner != null && letters.contains("r")) {
+				for (String type : READ_BY_ID_TYPES) {
+					if ("*".equals(scope.type()) || type.equals(scope.type())) {
+						rules.allow(scope + " " + type).read().resourcesOfType(type).withAnyId()
+								.withTester(new ReadTester("r"));
+					}
+				}
 			}
 			if (letters.contains("u")) {
 				addRule(rules.allow(scope.toString()).write(), scope, claims,
@@ -118,19 +155,68 @@ public class ScopeAuthorizationInterceptor extends AuthorizationInterceptor {
 	/**
 	 * Returns the resources that one scope covers: each resource of the type for a user or system scope, and the
 	 * Patient compartment of the patient claim for a patient scope. A null result grants nothing, as for a patient
-	 * scope with no patient claim. Change this method to limit a scope in a different way.
+	 * scope with no patient claim. Change this method to limit a scope in a different way. buildRuleList makes the
+	 * Provenance rule and the read rules for the five types of a patient scope, and these rules do not use this method.
 	 */
 	protected IAuthRuleBuilderRuleOpClassifierFinished limit(
 			IAuthRuleBuilderRuleOpClassifier rule, SmartScope scope, Map<String, Object> claims) {
 		if (!"patient".equals(scope.prefix())) {
 			return rule.withAnyId();
 		}
+		IIdType owner = owner(claims);
+		if (owner == null) {
+			return null;
+		}
+		// The one-owner form adds to an existing rule of the same operation, type, and compartment, and both testers apply.
+		return rule.inCompartment("Patient", List.of(owner));
+	}
+
+	/** Returns the id {@code Patient/<patient claim>}, or null when the claim is absent or blank. */
+	private IIdType owner(Map<String, Object> claims) {
 		if (!(claims.get("patient") instanceof String patient) || patient.isBlank()) {
 			return null;
 		}
-		IIdType owner = context.getVersion().newIdType().setParts(null, "Patient", patient, null);
-		// The one-owner form adds to an existing rule of the same operation, type, and compartment, and both testers apply.
-		return rule.inCompartment("Patient", List.of(owner));
+		return context.getVersion().newIdType().setParts(null, "Patient", patient, null);
+	}
+
+	/**
+	 * Returns true when the Provenance has a target and each target is a record of the owner. A target with no literal
+	 * reference, a target with an absolute URL, a target that does not exist, and a Group are not records of the owner.
+	 * A Group is in the compartment of each member and holds references to the other members.
+	 */
+	private boolean targetsBelongTo(IBaseResource provenance, IIdType owner) {
+		if (!"Provenance".equals(context.getResourceType(provenance))) {
+			return false;
+		}
+		List<IBaseReference> targets =
+				context.newTerser().getValues(provenance, "Provenance.target", IBaseReference.class);
+		return !targets.isEmpty()
+				&& targets.stream().allMatch(target -> belongsTo(target.getReferenceElement(), owner));
+	}
+
+	/**
+	 * Accepts a read of one Provenance instance. The Provenance rule decides only at the check of the response, so at the
+	 * check of the request it must not accept a search or a history of the type or of the server.
+	 */
+	private static boolean readsOneProvenance(IAuthRuleTester.RuleTestRequest request) {
+		return "Provenance".equals(request.requestDetails.getResourceName()) && READ_OPERATIONS.contains(request.operation);
+	}
+
+	private boolean belongsTo(IIdType target, IIdType owner) {
+		if (!target.hasResourceType() || !target.hasIdPart() || target.hasBaseUrl()
+				|| "Group".equals(target.getResourceType())) {
+			return false;
+		}
+		IIdType id = target.toUnqualifiedVersionless();
+		if (id.getValue().equals(owner.getValue())) {
+			return true;
+		}
+		try {
+			IBaseResource record = daoRegistry.getResourceDao(id.getResourceType()).read(id, new SystemRequestDetails());
+			return context.newTerser().isSourceInCompartmentForTarget("Patient", record, owner);
+		} catch (BaseServerResponseException e) {
+			return false;
+		}
 	}
 
 	@Override

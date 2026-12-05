@@ -35,7 +35,10 @@ const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(
     if (url === "/auth/people") {
       return new Response(
         JSON.stringify({
-          practitioners: [{ id: "pr-1", name: "Jane Doe" }],
+          practitioners: [
+            { id: "pr-1", name: "Jane Doe" },
+            { id: "pr-2", name: "Jane Doe" },
+          ],
           patients: [{ id: "pa-1", name: "Sam Roe" }],
         }),
       );
@@ -108,7 +111,7 @@ describe("PersonPicker", () => {
       }),
     ).toBeChecked();
     expect(screen.getByRole("button", { name: "Sign in" })).toBeDisabled();
-    await chooseAndSignIn("Jane Doe");
+    await chooseAndSignIn("Jane Doe Practitioner/pr-1");
     expect(signInCalls()).toEqual([
       [
         "/auth/login",
@@ -137,7 +140,7 @@ describe("PersonPicker", () => {
     status = { offered: false, signedIn: false, udap: savedUdap.udap };
     const second = renderGate();
     fireEvent.mouseDown(await screen.findByRole("tab", { name: "Patients" }));
-    await chooseAndSignIn("Sam Roe");
+    await chooseAndSignIn("Sam Roe Patient/pa-1");
     expect(signInCalls()).toEqual([
       ["/auth/client", { server: "/fhir", method: "udap", scope: storedScope }],
       [
@@ -147,7 +150,8 @@ describe("PersonPicker", () => {
           ...endpoints,
           loginHint: "Patient/pa-1",
           skipForm: true,
-          scope: "openid fhirUser launch/patient patient/*.cruds",
+          scope:
+            "openid fhirUser launch/patient patient/*.rs patient/Consent.cu",
         },
       ],
     ]);
@@ -163,5 +167,25 @@ describe("PersonPicker", () => {
       screen.getByText(endpoints.authorizationEndpoint),
     ).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Sign in" })).toHaveLength(1);
+  });
+
+  it("shows the reference of each person, so equal names are distinct", async () => {
+    status = savedUdap;
+    renderGate();
+    const person = await screen.findByRole("combobox", { name: "Person" });
+    await waitFor(() => expect(person).toBeEnabled());
+    fireEvent.keyDown(person, { key: "Enter" });
+    const names = screen
+      .getAllByRole("option")
+      .map((option) => option.textContent);
+    expect(names).toEqual([
+      "Jane Doe Practitioner/pr-1",
+      "Jane Doe Practitioner/pr-2",
+    ]);
+    expect(screen.getByText("Practitioner/pr-1")).toHaveClass(
+      "font-mono",
+      "text-xs",
+      "text-muted-foreground",
+    );
   });
 });

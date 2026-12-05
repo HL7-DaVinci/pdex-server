@@ -1,10 +1,10 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { createRouter, RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import ReactDOM from "react-dom/client";
 import { Toaster } from "sonner";
 import { ErrorBoundary } from "@/components/error-boundary";
-import { retryOnceUnlessClientError } from "@/hooks/use-fhir-api";
+import { createAppQueryClient } from "@/lib/query-client";
 
 // Import the generated route tree
 import { routeTree } from "./routeTree.gen";
@@ -16,14 +16,7 @@ import "./styles.css";
 const basePath = import.meta.env.BASE_URL;
 
 // Create a query client instance
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 1000 * 60 * 5, // 5 minutes
-      retry: retryOnceUnlessClientError,
-    },
-  },
-});
+const queryClient = createAppQueryClient();
 
 // Create a new router instance
 const router = createRouter({

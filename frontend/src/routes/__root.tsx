@@ -1,7 +1,13 @@
 import { TanStackDevtools } from "@tanstack/react-devtools";
 import { createRootRoute, Link, Outlet } from "@tanstack/react-router";
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
-import { Settings, Users } from "lucide-react";
+import {
+  ClipboardCheck,
+  FileText,
+  Settings,
+  ShieldCheck,
+  Users,
+} from "lucide-react";
 import { useState } from "react";
 import { ServerStatus } from "@/components/server-status";
 import { SettingsDialog } from "@/components/settings-dialog";
@@ -9,9 +15,20 @@ import { SignedInUser, SignInGate } from "@/components/sign-in-gate";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { useMemberId } from "@/hooks/use-member";
 import { NotFoundComponent } from "./-not-found";
 
-const navItems = [{ label: "Patients", to: "/", icon: Users }] as const;
+const patientNavItems = [{ label: "Patients", to: "/", icon: Users }] as const;
+const exactNavTargets = new Set<string>(["/", "/patient"]);
+const memberNavItems = [
+  { label: "Patient record", to: "/patient", icon: FileText },
+  {
+    label: "Prior authorizations",
+    to: "/patient/prior-authorizations",
+    icon: ClipboardCheck,
+  },
+  { label: "Consent", to: "/patient/consent", icon: ShieldCheck },
+] as const;
 
 export const Route = createRootRoute({
   component: RootComponent,
@@ -20,6 +37,12 @@ export const Route = createRootRoute({
 
 function RootComponent() {
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const { memberId, isLoading: memberLoading } = useMemberId();
+  const navItems = memberLoading
+    ? []
+    : memberId
+      ? memberNavItems
+      : patientNavItems;
 
   return (
     <TooltipProvider>
@@ -43,7 +66,7 @@ function RootComponent() {
                     className:
                       "flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm bg-accent text-foreground font-medium",
                   }}
-                  activeOptions={{ exact: item.to === "/" }}
+                  activeOptions={{ exact: exactNavTargets.has(item.to) }}
                 >
                   <item.icon className="h-4 w-4" />
                   <span>{item.label}</span>

@@ -1,0 +1,47 @@
+{
+  "resourceType": "MedicationDispense",
+  "id": "meddispense-1",
+  "meta": {
+    "profile": [
+      "http://hl7.org/fhir/us/davinci-pdex/StructureDefinition/pdex-medicationdispense"
+    ]
+  },
+  "status": "completed",
+  "medicationCodeableConcept": {
+    "coding": [
+      {
+        "system": "http://hl7.org/fhir/sid/ndc",
+        "code": "0378-7185-05"
+      }
+    ],
+    "text": "Metformin 500 mg oral tablet"
+  },
+  "subject": {
+    "reference": "Patient/member-1"
+  },
+  "authorizingPrescription": [
+    {
+      "reference": "MedicationRequest/medrequest-1"
+    }
+  ],
+  "type": {
+    "coding": [
+      {
+        "system": "http://terminology.hl7.org/CodeSystem/v3-ActCode",
+        "code": "FF",
+        "display": "First Fill"
+      }
+    ]
+  },
+  "quantity": {
+    "value": 60,
+    "unit": "tablet"
+  },
+  "daysSupply": {
+    "value": 30,
+    "unit": "days",
+    "system": "http://unitsofmeasure.org",
+    "code": "d"
+  },
+  "whenHandedOver": "2026-09-16T16:30:00-05:00"
+}

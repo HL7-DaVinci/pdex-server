@@ -1,4 +1,4 @@
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { type QueryMeta, queryOptions, useQuery } from "@tanstack/react-query";
 import type {
   Bundle,
   CapabilityStatement,
@@ -18,12 +18,19 @@ import { isOperationOutcome } from "@/lib/fhir-types";
 
 export interface FhirError extends Error {
   status?: number;
+  url?: string;
+  method?: string;
   operationOutcome?: OperationOutcome;
 }
+
+/** The caller deals with these HTTP status codes (or with each error), so the common report does not show them. */
+export type RequestMeta = { handledErrors?: "all" | number[] };
 
 declare module "@tanstack/react-query" {
   interface Register {
     defaultError: FhirError;
+    queryMeta: RequestMeta;
+    mutationMeta: RequestMeta;
   }
 }
 
@@ -63,17 +70,34 @@ export function fhirRequestHeaders(url: string): Headers {
   return headers;
 }
 
-export async function fhirFetch<T>(url: string): Promise<T> {
+export async function fhirFetch<T>(
+  url: string,
+  init?: RequestInit,
+): Promise<T> {
   const requestUrl = toRequestUrl(url);
-  const response = await fetch(requestUrl, {
-    headers: fhirRequestHeaders(url),
+  const headers = fhirRequestHeaders(url);
+  new Headers(init?.headers).forEach((value, name) => {
+    headers.set(name, value);
   });
+  const method = init?.method ?? "GET";
+  let response: Response;
+  try {
+    response = await fetch(requestUrl, { ...init, headers });
+  } catch (networkError) {
+    // The report of a lost connection names the request
+    if (networkError instanceof Error) {
+      Object.assign(networkError, { url, method });
+    }
+    throw networkError;
+  }
 
   if (!response.ok) {
     const error: FhirError = new Error(
       `FHIR request failed: ${response.status} ${response.statusText}`,
     );
     error.status = response.status;
+    error.url = url;
+    error.method = method;
     const contentType = response.headers.get("Content-Type") ?? "";
     // The proxy gives the reason for its own errors as plain text
     if (
@@ -111,6 +135,8 @@ interface MetadataResult {
 function metadataQueryOptions(serverUrl: string) {
   return queryOptions({
     queryKey: ["fhir", "metadata", serverUrl],
+    // The server status in the header reports a lost connection
+    meta: { handledErrors: "all" },
     queryFn: async (): Promise<MetadataResult> => {
       const start = Date.now();
       const capability = await fhirFetch<CapabilityStatement>(
@@ -210,6 +236,8 @@ export function useResourceSearchWithParams(
   searchParams: Record<string, string>,
   pageUrl?: string,
   count = 50,
+  meta?: QueryMeta,
+  headers?: HeadersInit,
 ) {
   const url = useMemo(() => {
     if (pageUrl) return pageUrl;
@@ -237,8 +265,9 @@ export function useResourceSearchWithParams(
 
   return useQuery({
     queryKey: ["fhir", "search", serverUrl, resourceType, searchParamsKey, url],
-    queryFn: () => fhirFetch<Bundle<FhirResource>>(url),
+    queryFn: () => fhirFetch<Bundle<FhirResource>>(url, { headers }),
     staleTime: 30 * 1000, // 30 seconds
     enabled: !!serverUrl && !!resourceType,
+    meta,
   });
 }

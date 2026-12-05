@@ -1,14 +1,13 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, Navigate } from "@tanstack/react-router";
 import type { Patient } from "fhir/r4";
 import { useMemo, useState } from "react";
 import { ClinicalTable } from "@/components/clinical-table";
 import { PatientSearch } from "@/components/patient-search";
+import { QueryError } from "@/components/query-error";
 import { TablePagination } from "@/components/table-pagination";
-import {
-  getPaginationLinks,
-  useResourceSearchWithParams,
-} from "@/hooks/use-fhir-api";
 import { useFhirServer } from "@/hooks/use-fhir-server";
+import { useMemberId } from "@/hooks/use-member";
+import { usePagedSearch } from "@/hooks/use-paged-search";
 import {
   calculateAge,
   formatClinicalDate,
@@ -22,18 +21,20 @@ export const Route = createFileRoute("/")({
 
 function PatientSearchPage() {
   const { serverUrl } = useFhirServer();
+  const { memberId, isLoading } = useMemberId();
+
+  if (isLoading) return null;
+  if (memberId) return <Navigate to="/patient" replace />;
 
   // A page link belongs to one server, so the key starts the list at page 1
   // with no filter when the server changes
-  return <PatientList key={serverUrl} serverUrl={serverUrl} />;
+  return <PatientList key={serverUrl} />;
 }
 
-function PatientList({ serverUrl }: { serverUrl: string }) {
+function PatientList() {
   const [filters, setFilters] = useState<Record<string, string | undefined>>(
     {},
   );
-  const [pageUrl, setPageUrl] = useState<string | undefined>(undefined);
-  const [pageSize, setPageSize] = useState(50);
 
   const params = useMemo(() => {
     const values: Record<string, string> = { _sort: "-_lastUpdated" };
@@ -43,48 +44,36 @@ function PatientList({ serverUrl }: { serverUrl: string }) {
     return values;
   }, [filters]);
 
-  const { data, isLoading, isError, error } = useResourceSearchWithParams(
-    serverUrl,
-    "Patient",
-    params,
-    pageUrl,
-    pageSize,
-  );
-
-  const patients: Patient[] =
-    data?.entry
-      ?.map((e) => e.resource)
-      .filter((r): r is Patient => r?.resourceType === "Patient") ?? [];
-  const links = getPaginationLinks(data);
-
-  const search = (values: Record<string, string | undefined>) => {
-    setFilters(values);
-    setPageUrl(undefined);
-  };
+  const {
+    records: patients,
+    total,
+    isLoading,
+    isError,
+    error,
+    pagination,
+  } = usePagedSearch<Patient>("Patient", params);
 
   return (
-    <div className="p-6 space-y-6 max-w-6xl">
+    <div className="p-6 space-y-6">
       <section>
         <h2 className="text-base font-semibold">Patient Search</h2>
         <p className="text-sm text-muted-foreground mt-0.5 mb-3">
           Search for patients by name, date of birth, or identifier
         </p>
-        <PatientSearch onSearch={search} />
+        <PatientSearch onSearch={setFilters} />
       </section>
 
       {isError && (
-        <p className="text-sm text-destructive">
-          {error instanceof Error ? error.message : "Failed to search patients"}
-        </p>
+        <QueryError error={error} fallback="Failed to search patients" />
       )}
 
       {!isError && (
         <section className="border-t pt-4">
           <h2 className="text-base font-semibold mb-3">
             Results
-            {!isLoading && data?.total !== undefined && (
+            {!isLoading && total !== undefined && (
               <span className="ml-2 text-sm font-normal text-muted-foreground">
-                (<span className="tabular">{data.total}</span> found)
+                (<span className="tabular">{total}</span> found)
               </span>
             )}
           </h2>
@@ -131,25 +120,7 @@ function PatientList({ serverUrl }: { serverUrl: string }) {
             data={patients}
             emptyMessage="No patients found."
           />
-          {(isLoading ||
-            patients.length > 0 ||
-            Boolean(links.previous || links.next)) && (
-            <div className="mt-2 border-t">
-              <TablePagination
-                shown={patients.length}
-                total={data?.total}
-                pageSize={pageSize}
-                onPageSizeChange={(size) => {
-                  setPageSize(size);
-                  setPageUrl(undefined);
-                }}
-                previous={links.previous}
-                next={links.next}
-                onPageChange={setPageUrl}
-                disabled={isLoading}
-              />
-            </div>
-          )}
+          <TablePagination {...pagination} />
         </section>
       )}
     </div>

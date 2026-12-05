@@ -6,6 +6,7 @@ import {
 } from "@tanstack/react-router";
 import { Home } from "lucide-react";
 import { PatientHeader } from "@/components/patient-header";
+import { QueryError } from "@/components/query-error";
 import { Button } from "@/components/ui/button";
 import {
   useConditionCount,
@@ -68,9 +69,10 @@ function PatientLayout() {
   if (isError || !patient) {
     return (
       <div className="p-6">
-        <p className="text-sm text-destructive">
-          {error instanceof Error ? error.message : "Failed to load patient"}
-        </p>
+        <QueryError
+          error={error ?? new Error()}
+          fallback="Failed to load patient"
+        />
       </div>
     );
   }

@@ -2,13 +2,12 @@
 
 hapi:
   fhir:
-    server_address: http://localhost:8080/fhir
     implementationguides:
       pdex:
         name: hl7.fhir.us.davinci-pdex
         version: 2.2.0
         fetchDependencies: false
-        installMode: STORE_ONLY
+        installMode: STORE_AND_INSTALL
         reloadExisting: true
     allowed_bundle_types: COLLECTION,DOCUMENT,MESSAGE,TRANSACTION,TRANSACTIONRESPONSE,BATCH,BATCHRESPONSE,HISTORY,SEARCHSET
     cr:
@@ -24,4 +23,5 @@ hapi:
     custom-bean-packages: com.lantanagroup.pdex
 
 initial-data:
-  - ri_resources
+  - ig-examples
+  - test-data

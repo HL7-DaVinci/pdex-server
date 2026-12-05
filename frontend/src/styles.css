@@ -165,6 +165,9 @@ code,
   body {
     @apply bg-background text-foreground;
   }
+  code {
+    @apply rounded bg-muted px-1 py-0.5 text-xs;
+  }
 }
 
 @layer components {

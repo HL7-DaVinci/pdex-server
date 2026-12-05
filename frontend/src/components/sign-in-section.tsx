@@ -95,9 +95,7 @@ export function Value({ label, value }: { label: string; value: string }) {
   return (
     <div className="text-xs text-muted-foreground">
       <span className="font-medium">{label}:</span>{" "}
-      <code className="bg-muted px-1 py-0.5 rounded text-xs break-all">
-        {value}
-      </code>
+      <code className="break-all">{value}</code>
     </div>
   );
 }

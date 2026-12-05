@@ -23,10 +23,6 @@ export function ClinicalTable<T>({
   skeletonRows = 5,
   emptyMessage = "No data available",
 }: ClinicalTableProps<T>) {
-  if (!loading && data.length === 0) {
-    return <p className="py-8 text-sm text-muted-foreground">{emptyMessage}</p>;
-  }
-
   const skeletonWidths = ["w-3/4", "w-1/2", "w-2/3", "w-1/3", "w-5/6"];
 
   return (
@@ -45,6 +41,16 @@ export function ClinicalTable<T>({
           </tr>
         </thead>
         <tbody className="divide-y divide-border">
+          {!loading && data.length === 0 && (
+            <tr>
+              <td
+                colSpan={columns.length}
+                className="px-3 py-6 text-center text-muted-foreground"
+              >
+                {emptyMessage}
+              </td>
+            </tr>
+          )}
           {loading
             ? Array.from({ length: skeletonRows }).map((_, i) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: skeleton placeholders never reorder

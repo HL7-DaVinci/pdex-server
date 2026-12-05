@@ -1,0 +1,104 @@
+{
+  "resourceType": "ExplanationOfBenefit",
+  "id": "priorauth-pending",
+  "meta": {
+    "profile": [
+      "http://hl7.org/fhir/us/davinci-pdex/StructureDefinition/pdex-priorauthorization"
+    ]
+  },
+  "status": "active",
+  "type": {
+    "coding": [
+      {
+        "system": "http://terminology.hl7.org/CodeSystem/claim-type",
+        "code": "professional",
+        "display": "Professional"
+      }
+    ]
+  },
+  "use": "preauthorization",
+  "patient": {
+    "reference": "Patient/member-1"
+  },
+  "created": "2026-11-25T09:05:00-06:00",
+  "insurer": {
+    "reference": "Organization/payer-a"
+  },
+  "provider": {
+    "reference": "Organization/provider-a"
+  },
+  "outcome": "queued",
+  "insurance": [
+    {
+      "focal": true,
+      "coverage": {
+        "reference": "Coverage/coverage-1"
+      }
+    }
+  ],
+  "item": [
+    {
+      "sequence": 1,
+      "category": {
+        "coding": [
+          {
+            "system": "https://x12.org/codes/service-type-codes",
+            "code": "18",
+            "display": "Durable Medical Equipment Rental"
+          }
+        ],
+        "text": "Durable medical equipment rental"
+      },
+      "productOrService": {
+        "coding": [
+          {
+            "system": "https://www.cms.gov/Medicare/Coding/HCPCSReleaseCodeSets",
+            "code": "E0601",
+            "display": "Continuous positive airway pressure (CPAP) device"
+          }
+        ],
+        "text": "CPAP device"
+      },
+      "adjudication": [
+        {
+          "extension": [
+            {
+              "url": "http://hl7.org/fhir/us/davinci-pdex/StructureDefinition/extension-reviewAction",
+              "extension": [
+                {
+                  "url": "number",
+                  "valueString": "LHP-AUTH-26-11896"
+                },
+                {
+                  "url": "http://hl7.org/fhir/us/davinci-pdex/StructureDefinition/extension-reviewActionCode",
+                  "valueCodeableConcept": {
+                    "coding": [
+                      {
+                        "system": "https://codesystem.x12.org/005010/306",
+                        "code": "A4",
+                        "display": "Pended"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "category": {
+            "coding": [
+              {
+                "system": "http://terminology.hl7.org/CodeSystem/adjudication",
+                "code": "submitted",
+                "display": "Submitted Amount"
+              }
+            ]
+          },
+          "amount": {
+            "value": 1180.0,
+            "currency": "USD"
+          }
+        }
+      ]
+    }
+  ]
+}

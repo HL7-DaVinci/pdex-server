@@ -1,0 +1,61 @@
+{
+  "resourceType": "MedicationRequest",
+  "id": "medrequest-1",
+  "meta": {
+    "profile": [
+      "http://hl7.org/fhir/us/core/StructureDefinition/us-core-medicationrequest"
+    ]
+  },
+  "status": "active",
+  "intent": "order",
+  "category": [
+    {
+      "coding": [
+        {
+          "system": "http://terminology.hl7.org/CodeSystem/medicationrequest-category",
+          "code": "community",
+          "display": "Community"
+        }
+      ]
+    }
+  ],
+  "reportedBoolean": false,
+  "medicationCodeableConcept": {
+    "coding": [
+      {
+        "system": "http://www.nlm.nih.gov/research/umls/rxnorm",
+        "code": "861007",
+        "display": "metformin hydrochloride 500 MG Oral Tablet"
+      }
+    ],
+    "text": "Metformin 500 mg oral tablet"
+  },
+  "subject": {
+    "reference": "Patient/member-1"
+  },
+  "encounter": {
+    "reference": "Encounter/encounter-1"
+  },
+  "authoredOn": "2026-09-15",
+  "requester": {
+    "reference": "Practitioner/practitioner-1"
+  },
+  "dosageInstruction": [
+    {
+      "text": "Take 1 tablet by mouth two times a day with meals"
+    }
+  ],
+  "dispenseRequest": {
+    "numberOfRepeatsAllowed": 5,
+    "quantity": {
+      "value": 60,
+      "unit": "tablet"
+    },
+    "expectedSupplyDuration": {
+      "value": 30,
+      "unit": "days",
+      "system": "http://unitsofmeasure.org",
+      "code": "d"
+    }
+  }
+}

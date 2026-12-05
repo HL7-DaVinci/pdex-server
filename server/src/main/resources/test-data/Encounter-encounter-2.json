@@ -1,0 +1,55 @@
+{
+  "resourceType": "Encounter",
+  "id": "encounter-2",
+  "meta": {
+    "profile": [
+      "http://hl7.org/fhir/us/core/StructureDefinition/us-core-encounter"
+    ]
+  },
+  "status": "finished",
+  "class": {
+    "system": "http://terminology.hl7.org/CodeSystem/v3-ActCode",
+    "code": "AMB",
+    "display": "ambulatory"
+  },
+  "type": [
+    {
+      "coding": [
+        {
+          "system": "http://snomed.info/sct",
+          "code": "390906007",
+          "display": "Follow-up encounter"
+        }
+      ],
+      "text": "Follow-up encounter"
+    }
+  ],
+  "subject": {
+    "reference": "Patient/member-1"
+  },
+  "participant": [
+    {
+      "type": [
+        {
+          "coding": [
+            {
+              "system": "http://terminology.hl7.org/CodeSystem/v3-ParticipationType",
+              "code": "PPRF",
+              "display": "primary performer"
+            }
+          ]
+        }
+      ],
+      "individual": {
+        "reference": "Practitioner/practitioner-1"
+      }
+    }
+  ],
+  "period": {
+    "start": "2026-11-03T14:00:00-06:00",
+    "end": "2026-11-03T14:30:00-06:00"
+  },
+  "serviceProvider": {
+    "reference": "Organization/provider-a"
+  }
+}

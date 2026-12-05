@@ -15,7 +15,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { getPeople, type SignInStatus } from "@/lib/sign-in";
 
 export const PRACTITIONER_SCOPE = "openid fhirUser user/*.cruds";
-export const PATIENT_SCOPE = "openid fhirUser launch/patient patient/*.cruds";
+export const PATIENT_SCOPE =
+  "openid fhirUser launch/patient patient/*.rs patient/Consent.cu";
 
 const TABS = {
   practitioners: {
@@ -111,6 +112,7 @@ export function PersonPicker({
 
   const { resourceType, scope, placeholder, none } = TABS[tab];
   const list = people.data?.[tab];
+  const reference = (personId: string) => `${resourceType}/${personId}`;
   return (
     <>
       <Tabs
@@ -143,7 +145,10 @@ export function PersonPicker({
                 <SelectContent>
                   {list?.map((person) => (
                     <SelectItem key={person.id} value={person.id}>
-                      {person.name}
+                      {person.name}{" "}
+                      <span className="font-mono text-xs text-muted-foreground">
+                        {reference(person.id)}
+                      </span>
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -169,7 +174,7 @@ export function PersonPicker({
         server={server}
         status={status}
         udapScope={udapScope}
-        person={{ loginHint: `${resourceType}/${id}`, skipForm, scope }}
+        person={{ loginHint: reference(id), skipForm, scope }}
         disabled={!id}
       />
       <div>

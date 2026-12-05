@@ -19,6 +19,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -39,6 +40,7 @@ import org.springframework.test.context.DynamicPropertySource;
 			"spring.datasource.url=jdbc:h2:mem:authscopesit",
 			// Sets the FHIR version of the server project. The application-test.yaml of the starter has R4.
 			"hapi.fhir.fhir_version=R4",
+			"hapi.fhir.allow_external_references=true",
 			"app.auth.enabled=true",
 			"app.auth.scopes.enabled=true",
 			"app.auth.bypass-header=X-Bypass-Auth",
@@ -51,6 +53,7 @@ class AuthScopesIT {
 
 	private static final String BYPASS_HEADER = "X-Bypass-Auth";
 	private static final String PATIENT = "{\"resourceType\":\"Patient\"}";
+	private static final String ORGANIZATION = "{\"resourceType\":\"Organization\",\"name\":\"Scopes IT\"}";
 	private static final String IDENTIFIER_SYSTEM = "http://example.org/scopes-it";
 	private static final ObjectMapper JSON = new ObjectMapper();
 	private static final HttpClient HTTP = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
@@ -272,6 +275,134 @@ class AuthScopesIT {
 		expect(403, "user/Observation.rs", "GET", "Patient/$everything", null);
 	}
 
+	@Test
+	void includesTheProvenanceOfThePatientRecords() throws Exception {
+		String a = create("Patient", PATIENT);
+		String encounter = "Encounter/" + create("Encounter", encounter(a));
+		String organization = "Organization/" + create("Organization", ORGANIZATION);
+		String provenance = "Provenance/" + create("Provenance", provenance(organization, encounter));
+		String search = "Encounter?patient=" + a;
+		String include = search + "&_revinclude=Provenance:target";
+
+		expect(200, "patient/*.rs", a, "GET", search, null, "Cache-Control", "no-cache");
+		assertEquals(
+				Set.of(encounter, provenance),
+				ids(expect(200, "patient/*.rs", a, "GET", include, null, "Cache-Control", "no-cache")));
+		expect(403, "patient/Encounter.rs", a, "GET", include, null, "Cache-Control", "no-cache");
+		expect(200, "patient/Encounter.rs patient/Provenance.rs", a, "GET", include, null, "Cache-Control", "no-cache");
+	}
+
+	@Test
+	void readsAProvenanceWhenEachTargetIsARecordOfThePatient() throws Exception {
+		String a = create("Patient", PATIENT);
+		String encounter = "Encounter/" + create("Encounter", encounter(a));
+		String organization = "Organization/" + create("Organization", ORGANIZATION);
+		String scope = "patient/*.rs";
+
+		String own = "Provenance/" + create("Provenance", provenance(organization, encounter));
+		expect(200, scope, a, "GET", own, null);
+		expect(200, scope, a, "GET", own + "/_history/1", null);
+		expect(200, scope, a, "GET", own + "/_history", null);
+		expect(200, scope, a, "GET",
+				"Provenance/" + create("Provenance", provenance(organization, encounter + "/_history/1")), null);
+		expect(200, scope, a, "GET",
+				"Provenance/" + create("Provenance", provenance(organization, "Patient/" + a, encounter)), null);
+		assertEquals("200",
+				entryStatus(JSON.readTree(expect(200, scope, a, "POST", "", batchGet(own)).body()).at("/entry/0")));
+	}
+
+	@Test
+	void refusesAProvenanceWithATargetOutsideThePatientRecords() throws Exception {
+		String a = create("Patient", PATIENT);
+		String b = create("Patient", PATIENT);
+		String encounterOfA = "Encounter/" + create("Encounter", encounter(a));
+		String encounterOfB = "Encounter/" + create("Encounter", encounter(b));
+		String organization = "Organization/" + create("Organization", ORGANIZATION);
+		String bundle = "Bundle/" + create("Bundle", "{\"resourceType\":\"Bundle\",\"type\":\"collection\"}");
+		String group = "Group/" + create("Group", "{\"resourceType\":\"Group\",\"type\":\"person\",\"actual\":true,"
+				+ "\"member\":[{\"entity\":{\"reference\":\"Patient/" + a + "\"}}]}");
+		String scope = "patient/*.rs";
+
+		for (String[] targets : List.of(
+				new String[] {encounterOfB},
+				new String[] {encounterOfA, encounterOfB},
+				new String[] {"Patient/" + a, encounterOfB},
+				new String[] {},
+				new String[] {"Patient/" + b},
+				new String[] {bundle},
+				new String[] {"{\"identifier\":{\"system\":\"" + IDENTIFIER_SYSTEM + "\",\"value\":\"target\"}}"},
+				new String[] {group},
+				new String[] {organization},
+				new String[] {"http://localhost:" + port + "/fhir/" + encounterOfA})) {
+			String provenance = "Provenance/" + create("Provenance", provenance(organization, targets));
+			expect(403, scope, a, "GET", provenance, null);
+			assertEquals("403",
+					entryStatus(JSON.readTree(expect(200, scope, a, "POST", "", batchGet(provenance)).body()).at("/entry/0")));
+		}
+
+		String own = "Provenance/" + create("Provenance", provenance(organization, encounterOfA));
+		expect(403, "patient/*.rs", null, "GET", own, null);
+		expect(403, "patient/Encounter.rs", a, "GET", own, null);
+		expect(403, scope, a, "GET", "_history?_since=2100-01-01T00:00:00Z", null);
+	}
+
+	@Test
+	void refusesASearchThatIncludesAProvenanceOfAnotherPatient() throws Exception {
+		String a = create("Patient", PATIENT);
+		String b = create("Patient", PATIENT);
+		String encounterOfA = "Encounter/" + create("Encounter", encounter(a));
+		String encounterOfB = "Encounter/" + create("Encounter", encounter(b));
+		String organization = "Organization/" + create("Organization", ORGANIZATION);
+		create("Provenance", provenance(organization, encounterOfA, encounterOfB));
+		String mixed = "Provenance/" + create("Provenance", provenance(organization, "Patient/" + a, encounterOfB));
+
+		expect(403, "patient/*.rs", a, "GET", "Encounter?patient=" + a + "&_revinclude=Provenance:target", null,
+				"Cache-Control", "no-cache");
+		expect(403, "patient/*.rs", a, "GET", "Patient?_id=" + a + "&_revinclude=Provenance:target", null,
+				"Cache-Control", "no-cache");
+		expect(200, "user/Provenance.rs", a, "GET", mixed, null);
+		expect(403, "patient/*.rs", a, "GET", "Provenance?patient=" + a, null, "Cache-Control", "no-cache");
+		expect(403, "patient/*.rs system/Provenance.s", a, "GET", mixed, null);
+		assertEquals("403", entryStatus(JSON.readTree(
+				expect(200, "patient/*.rs", a, "POST", "", batchGet("Provenance?_summary=count")).body()).at("/entry/0")));
+	}
+
+	@Test
+	void readsFiveTypesByIdWithAPatientScope() throws Exception {
+		String a = create("Patient", PATIENT);
+
+		for (String type : List.of("Organization", "Practitioner", "PractitionerRole", "Location", "Medication")) {
+			String id = type + "/" + create(type, "{\"resourceType\":\"" + type + "\"}");
+			expect(200, "patient/*.rs", a, "GET", id, null);
+			expect(200, "patient/" + type + ".r", a, "GET", id, null);
+			expect(200, "patient/*.rs", a, "GET", id + "/_history/1", null);
+			expect(200, "patient/*.rs", a, "GET", id + "/_history", null);
+			expect(403, "patient/" + type + ".s", a, "GET", id, null);
+			expect(403, "patient/*.rs", null, "GET", id, null);
+			expect(403, "patient/*.rs", a, "GET", type, null, "Cache-Control", "no-cache");
+			expect(403, "patient/*.rs", a, "GET", type + "/_history?_since=2100-01-01T00:00:00Z", null);
+		}
+	}
+
+	@Test
+	void refusesWritesAndIncludesOfTheFiveTypesForAPatientScope() throws Exception {
+		String a = create("Patient", PATIENT);
+		String organization = "Organization/" + create("Organization", ORGANIZATION);
+		create("Encounter", "{\"resourceType\":\"Encounter\",\"status\":\"finished\",\"class\":{\"system\":"
+				+ "\"http://terminology.hl7.org/CodeSystem/v3-ActCode\",\"code\":\"AMB\"},"
+				+ "\"subject\":{\"reference\":\"Patient/" + a + "\"},"
+				+ "\"serviceProvider\":{\"reference\":\"" + organization + "\"}}");
+		String organizationWithId = "{\"resourceType\":\"Organization\",\"id\":\""
+				+ organization.substring("Organization/".length()) + "\",\"name\":\"Scopes IT\"}";
+
+		expect(403, "patient/*.cruds", a, "POST", "Organization", ORGANIZATION);
+		expect(403, "patient/*.cruds", a, "PUT", organization, organizationWithId);
+		expect(403, "patient/*.cruds", a, "DELETE", organization, null);
+		expect(200, "patient/*.rs", a, "GET", "Encounter?patient=" + a, null, "Cache-Control", "no-cache");
+		expect(403, "patient/*.rs", a, "GET", "Encounter?patient=" + a + "&_include=Encounter:service-provider", null,
+				"Cache-Control", "no-cache");
+	}
+
 	/**
 	 * Sends the request with a token whose scope claim is the given value and checks the status. With a null scope, the
 	 * token has no scope claim.
@@ -327,6 +458,24 @@ class AuthScopesIT {
 	private static String observation(String subject) {
 		return "{\"resourceType\":\"Observation\",\"status\":\"final\",\"code\":{\"text\":\"scopes\"},"
 				+ "\"subject\":{\"reference\":\"" + subject + "\"}}";
+	}
+
+	private static String encounter(String patient) {
+		return "{\"resourceType\":\"Encounter\",\"status\":\"finished\",\"class\":{\"system\":"
+				+ "\"http://terminology.hl7.org/CodeSystem/v3-ActCode\",\"code\":\"AMB\"},"
+				+ "\"subject\":{\"reference\":\"Patient/" + patient + "\"}}";
+	}
+
+	/**
+	 * Returns a Provenance with the given agent and targets. A target that starts with { is the JSON of the target. Each
+	 * other target is a literal reference.
+	 */
+	private static String provenance(String agent, String... targets) {
+		String json = Arrays.stream(targets)
+				.map(target -> target.startsWith("{") ? target : "{\"reference\":\"" + target + "\"}")
+				.collect(Collectors.joining(","));
+		return "{\"resourceType\":\"Provenance\",\"target\":[" + json + "],"
+				+ "\"recorded\":\"2026-01-01T00:00:00Z\",\"agent\":[{\"who\":{\"reference\":\"" + agent + "\"}}]}";
 	}
 
 	/**

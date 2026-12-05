@@ -141,6 +141,8 @@ async function authFetch(path: string, body?: object): Promise<Response> {
       reason.trim() || `${response.status} ${response.statusText}`,
     );
     error.status = response.status;
+    error.url = path;
+    error.method = body ? "POST" : "GET";
     throw error;
   }
   return response;

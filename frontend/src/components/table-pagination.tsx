@@ -1,4 +1,5 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { useId } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -8,7 +9,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
-interface TablePaginationProps {
+export interface TablePaginationProps {
   shown: number;
   total?: number;
   pageSize: number;
@@ -29,8 +30,12 @@ export function TablePagination({
   onPageChange,
   disabled = false,
 }: TablePaginationProps) {
+  const pageSizeId = useId();
+
+  if (!disabled && shown === 0 && !previous && !next) return null;
+
   return (
-    <div className="flex items-center justify-between px-4 py-3">
+    <div className="mt-2 flex items-center justify-between border-t px-4 py-3">
       <div className="flex items-center gap-4">
         <span className="text-sm text-muted-foreground">
           {total !== undefined && (
@@ -40,17 +45,14 @@ export function TablePagination({
           )}
         </span>
         <div className="flex items-center gap-2">
-          <label
-            htmlFor="page-size-select"
-            className="text-sm text-muted-foreground"
-          >
+          <label htmlFor={pageSizeId} className="text-sm text-muted-foreground">
             Per page:
           </label>
           <Select
             value={pageSize.toString()}
             onValueChange={(v) => onPageSizeChange(Number(v))}
           >
-            <SelectTrigger id="page-size-select" className="w-20 h-8">
+            <SelectTrigger id={pageSizeId} className="w-20 h-8">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

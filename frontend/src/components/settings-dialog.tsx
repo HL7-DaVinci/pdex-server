@@ -210,9 +210,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
 
             <div className="text-xs text-muted-foreground">
               <span className="font-medium">URL:</span>{" "}
-              <code className="bg-muted px-1 py-0.5 rounded text-xs break-all">
-                {serverUrl}
-              </code>
+              <code className="break-all">{serverUrl}</code>
             </div>
           </div>
         </div>

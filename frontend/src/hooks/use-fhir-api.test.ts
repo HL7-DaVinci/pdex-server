@@ -4,6 +4,7 @@ import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type FhirError,
+  fhirFetch,
   fhirRequestHeaders,
   retryOnceUnlessClientError,
   useCapabilityStatement,
@@ -130,7 +131,94 @@ describe("metadata query", () => {
     expect(result.current.capability.data).toEqual(capability);
     expect(result.current.status.latency).toBeGreaterThanOrEqual(0);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(queryClient.getQueryCache().getAll()[0].meta).toEqual({
+      handledErrors: "all",
+    });
     vi.unstubAllGlobals();
+  });
+});
+
+describe("fhirFetch init", () => {
+  const url = "http://localhost:8080/fhir/Consent";
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    localStorage.clear();
+    fetchMock.mockReset();
+    fetchMock.mockImplementation(async () => new Response("{}"));
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("adds a header of init and keeps Accept", async () => {
+    await fhirFetch(url, { headers: { "Cache-Control": "no-cache" } });
+
+    const [[, init]] = fetchMock.mock.calls;
+    expect(init.headers.get("Cache-Control")).toBe("no-cache");
+    expect(init.headers.get("Accept")).toBe("application/fhir+json");
+  });
+
+  it("sends the method and the body of init", async () => {
+    await fhirFetch(url, { method: "POST", body: "{}" });
+
+    const [[, init]] = fetchMock.mock.calls;
+    expect(init.method).toBe("POST");
+    expect(init.body).toBe("{}");
+  });
+
+  it("sends the same request as before with no init", async () => {
+    await fhirFetch(url);
+
+    const [[requestUrl, init]] = fetchMock.mock.calls;
+    expect(requestUrl).toBe(url);
+    expect(Object.keys(init)).toEqual(["headers"]);
+    expect(init.headers.get("Accept")).toBe("application/fhir+json");
+  });
+});
+
+describe("fhirFetch error fields", () => {
+  const url = "http://localhost:8080/fhir/Consent/1";
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    localStorage.clear();
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("sets url, method GET and status on a failed request", async () => {
+    fetchMock.mockResolvedValue(new Response("{}", { status: 404 }));
+    await expect(fhirFetch(url)).rejects.toMatchObject({
+      status: 404,
+      url,
+      method: "GET",
+    });
+  });
+
+  it("sets the method of init", async () => {
+    fetchMock.mockResolvedValue(new Response("{}", { status: 403 }));
+    await expect(fhirFetch(url, { method: "PUT" })).rejects.toMatchObject({
+      status: 403,
+      url,
+      method: "PUT",
+    });
+  });
+
+  it("sets url and method, and no status, on a lost connection", async () => {
+    fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+    const error = (await fhirFetch(url, { method: "POST" }).catch(
+      (e) => e,
+    )) as FhirError;
+    expect(error).toBeInstanceOf(TypeError);
+    expect(error).toMatchObject({ url, method: "POST" });
+    expect(error.status).toBeUndefined();
   });
 });
 
