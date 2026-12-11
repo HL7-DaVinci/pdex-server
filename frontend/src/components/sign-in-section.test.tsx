@@ -1,4 +1,8 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+} from "@tanstack/react-query";
 import {
   act,
   fireEvent,
@@ -8,7 +12,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SIGN_IN_SCOPE, getStoredSignInFields } from "@/lib/sign-in";
-import { SignInSection } from "./sign-in-section";
+import { SignInSection, signInStatusKey } from "./sign-in-section";
 
 const navigate = vi.hoisted(() => vi.fn());
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
@@ -43,6 +47,15 @@ function requestTo(path: string): RequestInit {
   const call = fetchMock.mock.calls.find(([url]) => url.startsWith(path));
   expect(call).toBeDefined();
   return call?.[1] ?? {};
+}
+
+/** Content of the page with one FHIR request that is in use. */
+function Content() {
+  useQuery({
+    queryKey: ["fhir", "Condition"],
+    queryFn: () => fetch(`${origin}/fhir/Condition`).then((r) => r.json()),
+  });
+  return null;
 }
 
 function renderSection(
@@ -247,7 +260,7 @@ describe("SignInSection", () => {
     expect(screen.queryByLabelText("Client id")).toBeNull();
   });
 
-  it("signs out and reads the server data again", async () => {
+  it("signs out, marks the server data as old, and sends no FHIR request", async () => {
     const fhirUser = `${origin}/fhir/Patient/1002`;
     status = {
       ...offered,
@@ -261,15 +274,32 @@ describe("SignInSection", () => {
       defaultOptions: { queries: { retry: false } },
     });
     const invalidate = vi.spyOn(queryClient, "invalidateQueries");
-    renderSection(queryClient);
+    const fhirRequests = () =>
+      fetchMock.mock.calls.filter(([url]) => url.includes("/fhir/")).length;
+    let statusAtNavigation: unknown;
+    navigate.mockImplementationOnce(() => {
+      statusAtNavigation = queryClient.getQueryData(signInStatusKey("/fhir"));
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SignInSection serverUrl={`${origin}/fhir`} />
+        <Content />
+      </QueryClientProvider>,
+    );
 
     expect(await screen.findByText(fhirUser)).toBeInTheDocument();
+    await waitFor(() => expect(fhirRequests()).toBe(1));
     status = offered;
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
 
     expect(await screen.findByLabelText("Client id")).toBeInTheDocument();
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["fhir"] });
-    expect(navigate).toHaveBeenCalledWith({ to: "/" });
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: "/" }));
+    expect(fhirRequests()).toBe(1);
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["fhir"],
+      refetchType: "none",
+    });
+    expect(statusAtNavigation).toEqual(offered);
     const init = requestTo("/auth/logout");
     expect(init.method).toBe("POST");
     expect(new Headers(init.headers).get("X-App-Request")).toBe("1");

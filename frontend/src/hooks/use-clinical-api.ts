@@ -11,9 +11,9 @@ export function patientCountKey(serverUrl: string) {
 /**
  * True when the server answers 401 to a small Patient count request. Each
  * other outcome gives false. The query never fails, so its data stays during
- * a refetch.
+ * a refetch. When `enabled` is false, the hook does not send the request.
  */
-export function useRequiresAuthorization() {
+export function useRequiresAuthorization(enabled = true) {
   const { serverUrl } = useFhirServer();
 
   return useQuery({
@@ -23,7 +23,7 @@ export function useRequiresAuthorization() {
         () => false,
         (error: FhirError) => error.status === 401,
       ),
-    enabled: !!serverUrl,
+    enabled: enabled && !!serverUrl,
   });
 }
 

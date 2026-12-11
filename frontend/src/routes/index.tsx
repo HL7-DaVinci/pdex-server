@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { ClinicalTable } from "@/components/clinical-table";
 import { PatientSearch } from "@/components/patient-search";
 import { QueryError } from "@/components/query-error";
+import { useSignInRequired } from "@/components/sign-in-gate";
 import { TablePagination } from "@/components/table-pagination";
 import { useFhirServer } from "@/hooks/use-fhir-server";
 import { useMemberId } from "@/hooks/use-member";
@@ -22,8 +23,11 @@ export const Route = createFileRoute("/")({
 function PatientSearchPage() {
   const { serverUrl } = useFhirServer();
   const { memberId, isLoading } = useMemberId();
+  // After a sign-out, the router shows this route before the gate shows the
+  // sign-in page, and the list must not send a request with no token
+  const signInRequired = useSignInRequired();
 
-  if (isLoading) return null;
+  if (isLoading || signInRequired !== false) return null;
   if (memberId) return <Navigate to="/patient" replace />;
 
   // A page link belongs to one server, so the key starts the list at page 1

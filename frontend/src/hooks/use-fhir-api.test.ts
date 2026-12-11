@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { requestLog } from "@/lib/request-log";
 import {
   type FhirError,
   fhirFetch,
@@ -222,6 +223,130 @@ describe("fhirFetch error fields", () => {
   });
 });
 
+describe("fhirFetch request log", () => {
+  const url = "http://localhost:8080/fhir/Consent/1";
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    localStorage.clear();
+    requestLog.clear();
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("logs a GET with the status, the parsed body and the headers", async () => {
+    const consent = { resourceType: "Consent", id: "1" };
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify(consent), {
+        headers: { "Content-Type": "application/fhir+json" },
+      }),
+    );
+
+    await expect(fhirFetch(url)).resolves.toEqual(consent);
+
+    const entries = requestLog.getSnapshot();
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      method: "GET",
+      url,
+      viaProxy: false,
+      status: 200,
+      requestBody: null,
+      responseBody: consent,
+      error: false,
+    });
+    expect(entries[0].duration).toBeGreaterThanOrEqual(0);
+    expect(entries[0].requestHeaders).toContainEqual([
+      "accept",
+      "application/fhir+json",
+    ]);
+    expect(entries[0].responseHeaders).toContainEqual([
+      "content-type",
+      "application/fhir+json",
+    ]);
+  });
+
+  it("logs the method and the parsed body of a POST", async () => {
+    fetchMock.mockResolvedValue(new Response("{}", { status: 201 }));
+    const consent = { resourceType: "Consent", status: "active" };
+
+    await fhirFetch(url, { method: "POST", body: JSON.stringify(consent) });
+
+    expect(requestLog.getSnapshot()[0]).toMatchObject({
+      method: "POST",
+      status: 201,
+      requestBody: consent,
+      responseBody: {},
+    });
+  });
+
+  it("logs a 403 as an error and throws the same FhirError", async () => {
+    const outcome = {
+      resourceType: "OperationOutcome",
+      issue: [
+        { severity: "error", code: "forbidden", diagnostics: "Access denied" },
+      ],
+    };
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify(outcome), { status: 403 }),
+    );
+
+    await expect(fhirFetch(url)).rejects.toMatchObject({
+      status: 403,
+      url,
+      method: "GET",
+      message: "Access denied",
+      operationOutcome: outcome,
+    });
+    expect(requestLog.getSnapshot()[0]).toMatchObject({
+      status: 403,
+      responseBody: outcome,
+      error: true,
+    });
+  });
+
+  it("logs a lost connection with no status", async () => {
+    fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+
+    await expect(fhirFetch(url)).rejects.toBeInstanceOf(TypeError);
+
+    expect(requestLog.getSnapshot()[0]).toMatchObject({
+      url,
+      status: null,
+      responseHeaders: [],
+      responseBody: { name: "TypeError", message: "Failed to fetch" },
+      error: true,
+    });
+  });
+
+  it("keeps the text of a text/plain answer", async () => {
+    fetchMock.mockResolvedValue(
+      new Response("Forbidden", {
+        status: 403,
+        headers: { "Content-Type": "text/plain" },
+      }),
+    );
+
+    await expect(fhirFetch(url)).rejects.toMatchObject({
+      message: expect.stringMatching(/^FHIR request failed: 403/),
+    });
+    expect(requestLog.getSnapshot()[0].responseBody).toBe("Forbidden");
+  });
+
+  it("throws the same FhirError for a response with a body already read", async () => {
+    fetchMock.mockResolvedValue(new Response("{}", { status: 404 }));
+
+    for (let i = 0; i < 2; i++) {
+      await expect(fhirFetch(url)).rejects.toMatchObject({ status: 404, url });
+    }
+    expect(requestLog.getSnapshot()[0].responseBody).toBeNull();
+  });
+});
+
 describe("fhirFetch in proxy mode", () => {
   const payer = "https://payer.example.org/fhir";
   const thisServer = `${window.location.origin}/fhir`;
@@ -269,6 +394,17 @@ describe("fhirFetch in proxy mode", () => {
     expect(requestUrl).toBe(`/proxy?url=${encodeURIComponent(url)}`);
     expect(init.headers.get("X-Api-Key")).toBe("k");
     expect(otherInit.headers.get("X-Api-Key")).toBeNull();
+  });
+
+  it("logs the URL given to fhirFetch, not the proxy URL", async () => {
+    const { fhirFetch } = await loadApi();
+    // The fresh module of the API uses a fresh request log
+    const { requestLog } = await import("@/lib/request-log");
+    const url = `${payer}/Patient`;
+
+    await fhirFetch(url);
+
+    expect(requestLog.getSnapshot()[0]).toMatchObject({ url, viaProxy: true });
   });
 
   it("sends X-App-Request to the page origin, through the proxy too", async () => {

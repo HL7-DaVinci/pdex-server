@@ -15,6 +15,7 @@ import {
   toRequestUrl,
 } from "@/lib/fhir-config";
 import { isOperationOutcome } from "@/lib/fhir-types";
+import { requestLog } from "@/lib/request-log";
 
 export interface FhirError extends Error {
   status?: number;
@@ -70,6 +71,20 @@ export function fhirRequestHeaders(url: string): Headers {
   return headers;
 }
 
+// crypto.randomUUID needs a secure context, and the app also runs on plain http
+let requestCount = 0;
+
+function toLogBody(text: string): unknown {
+  if (!text) {
+    return null;
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
 export async function fhirFetch<T>(
   url: string,
   init?: RequestInit,
@@ -80,16 +95,51 @@ export async function fhirFetch<T>(
     headers.set(name, value);
   });
   const method = init?.method ?? "GET";
+  const logged = {
+    id: crypto.randomUUID?.() ?? String(++requestCount),
+    timestamp: Date.now(),
+    method,
+    url,
+    viaProxy: requestUrl !== url,
+    requestHeaders: [...headers],
+    requestBody: typeof init?.body === "string" ? toLogBody(init.body) : null,
+  };
   let response: Response;
   try {
     response = await fetch(requestUrl, { ...init, headers });
   } catch (networkError) {
+    requestLog.add({
+      ...logged,
+      status: null,
+      duration: Date.now() - logged.timestamp,
+      responseHeaders: [],
+      responseBody:
+        networkError instanceof Error
+          ? { name: networkError.name, message: networkError.message }
+          : { message: String(networkError) },
+      error: true,
+    });
     // The report of a lost connection names the request
     if (networkError instanceof Error) {
       Object.assign(networkError, { url, method });
     }
     throw networkError;
   }
+
+  let responseText = "";
+  try {
+    responseText = await response.clone().text();
+  } catch {
+    // A body that cannot be read is logged as empty
+  }
+  requestLog.add({
+    ...logged,
+    status: response.status,
+    duration: Date.now() - logged.timestamp,
+    responseHeaders: [...response.headers],
+    responseBody: toLogBody(responseText),
+    error: !response.ok,
+  });
 
   if (!response.ok) {
     const error: FhirError = new Error(

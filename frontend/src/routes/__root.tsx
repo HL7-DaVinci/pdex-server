@@ -2,6 +2,7 @@ import { TanStackDevtools } from "@tanstack/react-devtools";
 import { createRootRoute, Link, Outlet } from "@tanstack/react-router";
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
 import {
+  ArrowLeftRight,
   ClipboardCheck,
   FileText,
   Settings,
@@ -9,9 +10,17 @@ import {
   Users,
 } from "lucide-react";
 import { useState } from "react";
+import {
+  DRAWER_WIDTH,
+  RequestLogDrawer,
+} from "@/components/request-log-drawer";
 import { ServerStatus } from "@/components/server-status";
 import { SettingsDialog } from "@/components/settings-dialog";
-import { SignedInUser, SignInGate } from "@/components/sign-in-gate";
+import {
+  SignedInUser,
+  SignInGate,
+  useSignInRequired,
+} from "@/components/sign-in-gate";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -37,16 +46,27 @@ export const Route = createRootRoute({
 
 function RootComponent() {
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [requestLogOpen, setRequestLogOpen] = useState(false);
+  const [requestLogPinned, setRequestLogPinned] = useState(false);
   const { memberId, isLoading: memberLoading } = useMemberId();
-  const navItems = memberLoading
-    ? []
-    : memberId
-      ? memberNavItems
-      : patientNavItems;
+  const signInRequired = useSignInRequired();
+  const navItems =
+    memberLoading || signInRequired !== false
+      ? []
+      : memberId
+        ? memberNavItems
+        : patientNavItems;
 
   return (
     <TooltipProvider>
-      <div className="flex min-h-screen flex-col">
+      <div
+        className="flex min-h-screen flex-col transition-[margin] duration-300"
+        style={
+          requestLogOpen && requestLogPinned
+            ? { marginRight: `max(${DRAWER_WIDTH}, 24rem)` }
+            : undefined
+        }
+      >
         <header className="flex h-12 shrink-0 items-center justify-between gap-4 border-b px-4 bg-background/80 backdrop-blur-sm">
           <div className="flex items-center gap-4">
             <div className="flex items-center gap-2">
@@ -84,6 +104,17 @@ function RootComponent() {
               variant="ghost"
               size="icon"
               className="h-8 w-8"
+              onClick={() => setRequestLogOpen(!requestLogOpen)}
+              aria-label="Toggle FHIR requests"
+              aria-pressed={requestLogOpen}
+            >
+              <ArrowLeftRight className="h-4 w-4" />
+            </Button>
+
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8"
               onClick={() => setSettingsOpen(true)}
               aria-label="Open settings"
             >
@@ -98,6 +129,12 @@ function RootComponent() {
           </SignInGate>
         </main>
       </div>
+
+      <RequestLogDrawer
+        open={requestLogOpen}
+        onClose={() => setRequestLogOpen(false)}
+        onPinnedChange={setRequestLogPinned}
+      />
 
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
 

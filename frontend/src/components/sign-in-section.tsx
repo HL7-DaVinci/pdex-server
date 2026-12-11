@@ -38,14 +38,23 @@ const MAX_TIMER_DELAY = 2 ** 31 - 1;
 export const INSECURE_PAGE =
   "The sign-in needs https, and plain http works only on localhost.";
 
-function statusKey(server: string | undefined) {
+export function signInStatusKey(server: string | undefined) {
   return ["auth", "status", server];
 }
 
-/** Reads the server data and the sign-in status again. */
-function reload(queryClient: QueryClient, server: string) {
-  queryClient.invalidateQueries({ queryKey: ["fhir"] });
-  queryClient.invalidateQueries({ queryKey: statusKey(server) });
+/**
+ * Reads the sign-in status again, then marks the server data as old. The
+ * promise resolves when the new status is in the cache.
+ */
+async function reload(queryClient: QueryClient, server: string) {
+  await queryClient.invalidateQueries({ queryKey: signInStatusKey(server) });
+  queryClient.invalidateQueries({
+    queryKey: ["fhir"],
+    // The server of this app answers 401 with no token, and the gate replaces
+    // the content with the sign-in page, so the content does not read again.
+    // On another server, the count request of the gate must run again.
+    refetchType: server === "/fhir" ? "none" : "active",
+  });
 }
 
 // Compared with false, so an environment with no isSecureContext keeps the
@@ -62,7 +71,7 @@ export function isInsecurePage() {
 export function useSignInStatus(serverUrl: string) {
   const server = isSignInAvailable() ? toAuthServer(serverUrl) : undefined;
   const query = useQuery({
-    queryKey: statusKey(server),
+    queryKey: signInStatusKey(server),
     queryFn: server === undefined ? skipToken : () => getSignInStatus(server),
     // The status can change while the dialog is closed
     staleTime: 0,
@@ -144,7 +153,7 @@ export function SignInButton({
     // The status can differ after a failed start, for example other endpoints
     // after a 409 or no client values after a restart of the server
     onError: () =>
-      queryClient.invalidateQueries({ queryKey: statusKey(server) }),
+      queryClient.invalidateQueries({ queryKey: signInStatusKey(server) }),
   });
 
   if (isInsecurePage()) {
@@ -175,8 +184,10 @@ export function SignOutButton({ server }: { server: string }) {
   const navigate = useNavigate();
   const signOutMutation = useMutation({
     mutationFn: () => signOut(server),
-    onSuccess: () => {
-      reload(queryClient, server);
+    onSuccess: async () => {
+      // The start route sends a signed-in member to /patient, so it must see
+      // the status after the sign-out
+      await reload(queryClient, server);
       navigate({ to: "/" });
     },
   });
@@ -248,7 +259,7 @@ function UdapForm({ server, status }: SignInPartProps) {
   const save = useMutation({
     mutationFn: () => saveClient({ server, method: "udap", scope }),
     onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: statusKey(server) }),
+      queryClient.invalidateQueries({ queryKey: signInStatusKey(server) }),
   });
   const handleSave = () => {
     const { clientId } = getStoredSignInFields(server);
@@ -315,7 +326,7 @@ function ClientForm({ server, status }: SignInPartProps) {
       saveClient({ server, method: "client", ...fields, clientSecret }),
     onSuccess: () => {
       setClientSecret("");
-      queryClient.invalidateQueries({ queryKey: statusKey(server) });
+      queryClient.invalidateQueries({ queryKey: signInStatusKey(server) });
     },
   });
   const handleSave = () => {

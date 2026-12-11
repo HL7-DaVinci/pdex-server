@@ -6,6 +6,7 @@ import {
   isInsecurePage,
   SignInButton,
   SignOutButton,
+  signInStatusKey,
   useReloadAtExpiry,
   useSignInStatus,
   Value,
@@ -24,40 +25,65 @@ interface SignInGateProps {
 }
 
 /**
+ * True while the selected server requires a sign-in, and undefined until the
+ * deciding answer arrives. For the server of this app, the sign-in status
+ * decides and no count request is sent. For each other server, a 401 answer
+ * to the Patient count request decides.
+ */
+export function useSignInRequired(): boolean | undefined {
+  const { serverUrl } = useFhirServer();
+  const { server, query: statusQuery } = useSignInStatus(serverUrl);
+  const ownServer = server === "/fhir";
+  const authorization = useRequiresAuthorization(!ownServer);
+  if (ownServer ? !statusQuery.isFetched : authorization.isLoading) {
+    return undefined;
+  }
+  return ownServer ? !statusQuery.data?.signedIn : authorization.data === true;
+}
+
+/**
  * Shows the sign-in page in place of `children` while the selected server
- * answers 401 to the Patient count request.
+ * requires a sign-in.
  */
 export function SignInGate({ children, onOpenSettings }: SignInGateProps) {
   const { serverUrl } = useFhirServer();
   const queryClient = useQueryClient();
-  const authorization = useRequiresAuthorization();
   // Read from the start together with the header, so the page gets the
   // one-time error of the first status request
   const { server, query: statusQuery } = useSignInStatus(serverUrl);
+  const ownServer = server === "/fhir";
+  const required = useSignInRequired();
 
   // A 401 on a later FHIR request, for example after the token expired,
-  // repeats the count request
+  // repeats the decision. On another server, the gate repeats the count
+  // request. On the server of this app, the gate reads the sign-in status again
+  // only while the status is signed in. A read while signed out removes the
+  // one-time error.
   useEffect(() => {
-    const countKey = patientCountKey(serverUrl);
+    const key = ownServer
+      ? signInStatusKey(server)
+      : patientCountKey(serverUrl);
     return queryClient.getQueryCache().subscribe((event) => {
       if (
         event.type === "updated" &&
         event.action.type === "error" &&
         event.action.error?.status === 401 &&
         event.query.queryKey[0] === "fhir" &&
-        queryClient.getQueryData(countKey) !== true
+        (ownServer
+          ? queryClient.getQueryData<SignInStatus>(key)?.signedIn === true
+          : queryClient.getQueryData(key) !== true)
       ) {
-        queryClient.invalidateQueries({ queryKey: countKey });
+        queryClient.invalidateQueries({ queryKey: key });
       }
     });
-  }, [queryClient, serverUrl]);
+  }, [ownServer, queryClient, server, serverUrl]);
 
   // Nothing shows until the first answers arrive, so neither the page nor the
   // content flashes
-  if (authorization.isLoading) {
+  if (required === undefined) {
     return null;
   }
-  if (!authorization.data) {
+  if (!required) {
     // The page does not show, so the one-time error of a failed sign-in shows
     // here
     const error = statusQuery.data?.error;

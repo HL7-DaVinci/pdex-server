@@ -7,16 +7,39 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fhirFetch } from "@/hooks/use-fhir-api";
+import { useFhirServer } from "@/hooks/use-fhir-server";
 import { DEFAULT_SIGN_IN_SCOPE } from "@/lib/sign-in";
-import { SignedInUser, SignInGate } from "./sign-in-gate";
+import { SignedInUser, SignInGate, useSignInRequired } from "./sign-in-gate";
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
 
 // The server list of the app is read when fhir-config loads, so proxy mode
 // must be on before the imports run
-vi.hoisted(() => {
-  window.APP_CONFIG = { proxy: { passthrough: false }, login: {} };
+const { otherServer } = vi.hoisted(() => {
+  const otherServer = "https://other.example.org/fhir";
+  window.APP_CONFIG = {
+    proxy: { passthrough: false },
+    login: {},
+    fhirServers: [{ name: "Other", url: otherServer }],
+  };
+  return { otherServer };
 });
+
+// localStorage keeps the selected server from one test to the next
+beforeEach(() => localStorage.clear());
+
+function selectOtherServer() {
+  localStorage.setItem("fhir-proxy-server-url", otherServer);
+}
+
+/** The count requests that fetch got, also through the proxy. */
+function countRequests() {
+  return vi
+    .mocked(fetch)
+    .mock.calls.filter(([url]) =>
+      decodeURIComponent(String(url)).includes("_summary=count"),
+    );
+}
 
 const content = "Patient search";
 const offered = {
@@ -32,20 +55,26 @@ let countAnswer: () => Response;
 
 /** A FHIR request of the content, which the server answers with 401. */
 function Content() {
+  const { serverUrl } = useFhirServer();
   useQuery({
     queryKey: ["fhir", "Condition"],
-    queryFn: () => fhirFetch(`${window.location.origin}/fhir/Condition`),
+    queryFn: () => fhirFetch(`${serverUrl}/Condition`),
   });
   return <p>{content}</p>;
+}
+
+function Required() {
+  return <p>{`required: ${useSignInRequired()}`}</p>;
 }
 
 function renderWithQueries(children: ReactNode) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  return render(
+  render(
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
   );
+  return queryClient;
 }
 
 function renderGate(onOpenSettings = vi.fn()) {
@@ -65,7 +94,7 @@ describe("SignInGate", () => {
         if (url.startsWith("/auth/status")) {
           return new Response(JSON.stringify(status));
         }
-        if (url.includes("_summary=count")) {
+        if (decodeURIComponent(url).includes("_summary=count")) {
           return countAnswer();
         }
         return new Response(null, { status: 401 });
@@ -91,6 +120,7 @@ describe("SignInGate", () => {
     expect(screen.getByText(offered.tokenEndpoint)).toBeInTheDocument();
     expect(screen.getByText("app-1")).toBeInTheDocument();
     expect(screen.queryByText(content)).toBeNull();
+    expect(countRequests()).toHaveLength(0);
   });
 
   it("opens the settings when no client values are saved", async () => {
@@ -178,10 +208,96 @@ describe("SignInGate", () => {
     expect(screen.queryByText(content)).toBeNull();
   });
 
+  it("shows the content and sends no count request when the status is signed in", async () => {
+    status = { ...offered, signedIn: true };
+    renderGate();
+
+    expect(await screen.findByText(content)).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull();
+    expect(countRequests()).toHaveLength(0);
+  });
+
+  it("gives the same decision to a caller outside the gate", async () => {
+    status = offered;
+    const { unmount } = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <Required />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText("required: undefined")).toBeInTheDocument();
+    expect(await screen.findByText("required: true")).toBeInTheDocument();
+    unmount();
+
+    status = { ...offered, signedIn: true };
+    renderWithQueries(<Required />);
+    expect(await screen.findByText("required: false")).toBeInTheDocument();
+  });
+
+  it("reads the status again and shows the page when a later FHIR request answers 401 while signed in", async () => {
+    let statusCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        url.startsWith("/auth/status")
+          ? new Response(
+              JSON.stringify({ ...offered, signedIn: statusCalls++ === 0 }),
+            )
+          : new Response(null, { status: 401 }),
+      ),
+    );
+    renderWithQueries(
+      <SignInGate onOpenSettings={vi.fn()}>
+        <Content />
+      </SignInGate>,
+    );
+
+    expect(
+      await screen.findByRole("button", { name: "Open settings" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(content)).toBeNull();
+    expect(statusCalls).toBe(2);
+    expect(countRequests()).toHaveLength(0);
+  });
+
+  it("does not read the status again for a 401 while signed out", async () => {
+    status = { ...offered, error: "The sign-in failed" };
+    const queryClient = renderWithQueries(
+      <SignInGate onOpenSettings={vi.fn()}>
+        <p>{content}</p>
+      </SignInGate>,
+    );
+    await screen.findByText("The sign-in failed");
+
+    await expect(
+      queryClient.fetchQuery({
+        queryKey: ["fhir", "Condition"],
+        queryFn: () => fhirFetch(`${window.location.origin}/fhir/Condition`),
+      }),
+    ).rejects.toMatchObject({ status: 401 });
+    const statusRequests = vi
+      .mocked(fetch)
+      .mock.calls.filter(([url]) => String(url).startsWith("/auth/status"));
+    expect(statusRequests).toHaveLength(1);
+    expect(screen.getByText("The sign-in failed")).toBeInTheDocument();
+  });
+
+  it("shows the page when the count request of another server answers 401", async () => {
+    status = offered;
+    selectOtherServer();
+    renderGate();
+
+    expect(
+      await screen.findByRole("button", { name: "Open settings" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(content)).toBeNull();
+    expect(countRequests()).toHaveLength(1);
+  });
+
   it("shows the content and the reason of a failed sign-in when the count request does not answer 401", async () => {
     status = { ...offered, error: "The sign-in failed" };
     countAnswer = () =>
       new Response(JSON.stringify({ resourceType: "Bundle", total: 0 }));
+    selectOtherServer();
     renderGate();
 
     expect(await screen.findByText("The sign-in failed")).toBeInTheDocument();
@@ -196,6 +312,7 @@ describe("SignInGate", () => {
       countCalls++ === 0
         ? new Response(JSON.stringify({ resourceType: "Bundle", total: 0 }))
         : new Response(null, { status: 401 });
+    selectOtherServer();
     renderWithQueries(
       <SignInGate onOpenSettings={vi.fn()}>
         <Content />
