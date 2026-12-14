@@ -76,6 +76,7 @@ class BearerTokenInterceptorTest {
 
 	static final String AUDIENCE = "fhir-api";
 	static final String BYPASS_HEADER = "X-Bypass-Auth";
+	static final String STATIC_TOKEN = "static-token-value";
 	static final FhirContext FHIR = FhirContext.forR4Cached();
 	static final Object NOT_CALLED = new Object();
 	static final AtomicReference<Object> claimsSeen = new AtomicReference<>();
@@ -93,6 +94,7 @@ class BearerTokenInterceptorTest {
 	static RSAKey forgedKey;
 	static RestfulServer server;
 	static RestfulServer publicPatients;
+	static RestfulServer staticTokenServer;
 
 	/** An issuer at {@code <origin>/<name>} with a discovery document and a JWKS. */
 	static final class LocalIssuer {
@@ -173,6 +175,7 @@ class BearerTokenInterceptorTest {
 		issuer.keys.set(new JWKSet(List.of(issuer.key, ecKey)));
 		server = serve(interceptor(issuer, List.of(), BYPASS_HEADER));
 		publicPatients = serve(interceptor(issuer, List.of("Patient"), null));
+		staticTokenServer = serve(interceptor(issuer, List.of(), null, STATIC_TOKEN));
 		startTlsIssuer();
 	}
 
@@ -196,7 +199,13 @@ class BearerTokenInterceptorTest {
 	}
 
 	static BearerTokenInterceptor interceptor(LocalIssuer from, List<String> publicEndpoints, String bypassHeader) {
-		return new BearerTokenInterceptor(metadata(from.url, true), AUDIENCE, null, publicEndpoints, bypassHeader);
+		return interceptor(from, publicEndpoints, bypassHeader, null);
+	}
+
+	static BearerTokenInterceptor interceptor(
+			LocalIssuer from, List<String> publicEndpoints, String bypassHeader, String staticToken) {
+		return new BearerTokenInterceptor(
+				metadata(from.url, true), AUDIENCE, null, publicEndpoints, bypassHeader, staticToken);
 	}
 
 	static RestfulServer serve(BearerTokenInterceptor interceptor) throws Exception {
@@ -376,7 +385,7 @@ class BearerTokenInterceptorTest {
 	@CsvSource({"false, 200", "true, 503"})
 	void sslVerifySwitchesTheCertificateCheck(boolean sslVerify, int status) throws Exception {
 		RestfulServer restfulServer =
-				serve(new BearerTokenInterceptor(metadata(tls.url, sslVerify), AUDIENCE, null, List.of(), null));
+				serve(new BearerTokenInterceptor(metadata(tls.url, sslVerify), AUDIENCE, null, List.of(), null, null));
 		assertEquals(status, get(restfulServer, "/Patient/1", bearer(tls.key, claims(tls.url))).getStatus());
 	}
 
@@ -416,7 +425,7 @@ class BearerTokenInterceptorTest {
 		IssuerMetadata issuerMetadata = metadata(issuerUrl, true);
 		assertThrows(
 				IllegalArgumentException.class,
-				() -> new BearerTokenInterceptor(issuerMetadata, AUDIENCE, null, publicEndpoints, null));
+				() -> new BearerTokenInterceptor(issuerMetadata, AUDIENCE, null, publicEndpoints, null, null));
 	}
 
 	@Test
@@ -424,6 +433,36 @@ class BearerTokenInterceptorTest {
 		claimsSeen.set(NOT_CALLED);
 		assertEquals(200, send(server, withHeader("GET", "/Patient/1", BYPASS_HEADER, "false")).getStatus());
 		assertNull(claimsSeen.get());
+	}
+
+	@Test
+	void staticTokenSkipsTheCheck() throws Exception {
+		claimsSeen.set(NOT_CALLED);
+		assertEquals(200, get(staticTokenServer, "/Patient/1", "Bearer " + STATIC_TOKEN).getStatus());
+		assertNull(claimsSeen.get());
+	}
+
+	@Test
+	void otherValueWithStaticTokenConfiguredIsRejected() throws Exception {
+		assertInvalidToken(get(staticTokenServer, "/Patient/1", "Bearer some-other-value"));
+	}
+
+	@Test
+	void signedTokenStillWorksWithStaticTokenConfigured() throws Exception {
+		claimsSeen.set(NOT_CALLED);
+		assertEquals(200, get(staticTokenServer, "/Patient/1", bearer(issuer.key, claims(issuer.url))).getStatus());
+		@SuppressWarnings("unchecked")
+		Map<String, Object> claims = (Map<String, Object>) claimsSeen.get();
+		assertEquals("user-1", claims.get("sub"));
+	}
+
+	@ParameterizedTest(name = "static token \"{0}\" never matches")
+	@NullSource
+	@ValueSource(strings = " ")
+	void blankStaticTokenNeverMatches(String staticToken) throws Exception {
+		RestfulServer blankServer = serve(interceptor(issuer, List.of(), null, staticToken));
+		assertEquals(401, get(blankServer, "/Patient/1", "Bearer ").getStatus());
+		assertEquals(401, get(blankServer, "/Patient/1", "Bearer " + STATIC_TOKEN).getStatus());
 	}
 
 	@Test

@@ -33,6 +33,7 @@ import org.springframework.test.context.DynamicPropertySource;
 			"app.auth.enabled=true",
 			"app.auth.public-endpoints[0]=Patient",
 			"app.auth.bypass-header=X-Bypass-Auth",
+			"app.auth.static-token=it-static-token",
 			"spring.ai.mcp.server.enabled=false",
 			"spring.main.allow-bean-definition-overriding=true",
 			"management.health.elasticsearch.enabled=false",
@@ -73,6 +74,8 @@ class AuthResourceIT {
 		assertEquals(200, withToken.statusCode(), withToken.body());
 		HttpResponse<String> withBypassHeader = send(fhir("Observation").header("X-Bypass-Auth", "1"));
 		assertEquals(200, withBypassHeader.statusCode(), withBypassHeader.body());
+		HttpResponse<String> withStaticToken = send(fhir("Observation").header("Authorization", "Bearer it-static-token"));
+		assertEquals(200, withStaticToken.statusCode(), withStaticToken.body());
 		HttpResponse<String> publicEndpoint = send(fhir("Patient"));
 		assertEquals(200, publicEndpoint.statusCode(), publicEndpoint.body());
 	}

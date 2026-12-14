@@ -540,6 +540,7 @@ app:
     issuer: https://udap-security.fast.hl7.org
     public-endpoints: []
     bypass-header: X-Bypass-Auth
+    static-token: bypass-auth
     udap:
       enabled: true
       fetch-cert: true

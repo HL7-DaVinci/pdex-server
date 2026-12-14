@@ -37,6 +37,11 @@ public class AuthResourceConfig {
 			log.warn("app.auth.bypass-header is set, so each FHIR request with the header {} skips the bearer token check",
 					bypassHeader);
 		}
+		String staticToken = properties.getStaticToken();
+		if (StringUtils.isNotBlank(staticToken)) {
+			log.warn("app.auth.static-token is set, so each FHIR request with that value as the bearer token skips the"
+					+ " bearer token check");
+		}
 		if (!issuerMetadata.sslVerify()) {
 			log.warn("app.ssl-verify is false, so the auth features accept any certificate from the hosts they call");
 		}
@@ -45,6 +50,7 @@ public class AuthResourceConfig {
 				properties.getAudience(),
 				properties.getJwksUri(),
 				properties.getPublicEndpoints(),
-				bypassHeader));
+				bypassHeader,
+				staticToken));
 	}
 }

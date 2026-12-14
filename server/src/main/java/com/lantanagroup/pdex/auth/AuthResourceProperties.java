@@ -28,6 +28,9 @@ public class AuthResourceProperties {
 
 	private String bypassHeader;
 
+	/** A bearer token value that skips the token check. Absent means no static token. */
+	private String staticToken;
+
 	public boolean isEnabled() {
 		return enabled;
 	}
@@ -74,5 +77,13 @@ public class AuthResourceProperties {
 
 	public void setBypassHeader(String bypassHeader) {
 		this.bypassHeader = bypassHeader;
+	}
+
+	public String getStaticToken() {
+		return staticToken;
+	}
+
+	public void setStaticToken(String staticToken) {
+		this.staticToken = staticToken;
 	}
 }

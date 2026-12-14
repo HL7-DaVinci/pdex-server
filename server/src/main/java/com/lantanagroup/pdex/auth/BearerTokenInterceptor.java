@@ -28,6 +28,8 @@ import com.nimbusds.jwt.proc.DefaultJWTProcessor;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.text.ParseException;
 import java.util.Collections;
 import java.util.List;
@@ -41,8 +43,9 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Requires a bearer JWT from the configured issuer on each FHIR request, except for the capability
- * statement, .well-known, the public endpoints, paging requests, and requests with the bypass header.
- * The hook runs before HAPI selects a handler, so a rejected request reaches no provider.
+ * statement, .well-known, the public endpoints, paging requests, requests with the bypass header, and requests
+ * with the static token as the bearer token. The hook runs before HAPI selects a handler, so a rejected request
+ * reaches no provider.
  */
 @Interceptor
 public class BearerTokenInterceptor {
@@ -63,6 +66,7 @@ public class BearerTokenInterceptor {
 	private final String jwksUri;
 	private final Set<String> publicEndpoints;
 	private final String bypassHeader;
+	private final byte[] staticToken;
 	private volatile DefaultJWTProcessor<SecurityContext> processor;
 
 	/** Without a jwksUri, the interceptor finds the key set by OpenID Connect discovery. */
@@ -71,7 +75,8 @@ public class BearerTokenInterceptor {
 			String audience,
 			String jwksUri,
 			List<String> publicEndpoints,
-			String bypassHeader) {
+			String bypassHeader,
+			String staticToken) {
 		if (StringUtils.isBlank(issuerMetadata.issuer())) {
 			throw new IllegalArgumentException("app.auth.issuer needs a value when app.auth.enabled is true");
 		}
@@ -87,6 +92,7 @@ public class BearerTokenInterceptor {
 		this.jwksUri = jwksUri;
 		this.publicEndpoints = Set.copyOf(publicEndpoints);
 		this.bypassHeader = StringUtils.isBlank(bypassHeader) ? null : bypassHeader;
+		this.staticToken = StringUtils.isBlank(staticToken) ? null : staticToken.trim().getBytes(StandardCharsets.UTF_8);
 	}
 
 	@Hook(Pointcut.SERVER_INCOMING_REQUEST_PRE_HANDLER_SELECTED)
@@ -102,9 +108,13 @@ public class BearerTokenInterceptor {
 		if (authorization == null || !authorization.regionMatches(true, 0, BEARER, 0, BEARER.length())) {
 			throw unauthorized(details, "Bearer", "Bearer token required");
 		}
+		String token = authorization.substring(BEARER.length()).trim();
+		if (staticToken != null && MessageDigest.isEqual(staticToken, token.getBytes(StandardCharsets.UTF_8))) {
+			return true;
+		}
 		JWTClaimsSet claims;
 		try {
-			claims = verify(authorization.substring(BEARER.length()).trim());
+			claims = verify(token);
 		} catch (ParseException | BadJOSEException e) {
 			log.info("Bearer token rejected: {}", e.getMessage());
 			throw unauthorized(details, "Bearer error=\"invalid_token\"", "Invalid bearer token");
