@@ -57,7 +57,7 @@ const offered = {
 };
 
 let status: object;
-let countAnswer: () => Response;
+let countAnswer: () => Response | Promise<Response>;
 
 /** A FHIR request of the content, which the server answers with 401. */
 function Content() {
@@ -71,6 +71,14 @@ function Content() {
 
 function Required() {
   return <p>{`required: ${useSignInRequired()}`}</p>;
+}
+
+let requiredValues: (boolean | undefined)[] = [];
+
+/** Keeps each value that the hook gives, render by render. */
+function RecordRequired() {
+  requiredValues.push(useSignInRequired());
+  return null;
 }
 
 function renderWithQueries(children: ReactNode) {
@@ -126,7 +134,7 @@ describe("SignInGate", () => {
     expect(screen.getByText(offered.tokenEndpoint)).toBeInTheDocument();
     expect(screen.getByText("app-1")).toBeInTheDocument();
     expect(screen.queryByText(content)).toBeNull();
-    expect(countRequests()).toHaveLength(0);
+    expect(countRequests()).toHaveLength(1);
   });
 
   it("opens the settings when no client values are saved", async () => {
@@ -262,7 +270,72 @@ describe("SignInGate", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(content)).toBeNull();
     expect(statusCalls).toBe(2);
-    expect(countRequests()).toHaveLength(0);
+    expect(countRequests()).toHaveLength(1);
+  });
+
+  it("shows the content on the server of this app when the count request does not answer 401 while signed out", async () => {
+    status = { offered: false, reason: "x", signedIn: false };
+    countAnswer = () =>
+      new Response(JSON.stringify({ resourceType: "Bundle", total: 0 }));
+    renderGate();
+
+    expect(await screen.findByText(content)).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull();
+    expect(countRequests()).toHaveLength(1);
+  });
+
+  it("gives no decision on the server of this app while signed out until the count answer arrives", async () => {
+    status = offered;
+    let answer = (_response: Response) => {};
+    countAnswer = () =>
+      new Promise<Response>((resolve) => {
+        answer = resolve;
+      });
+    renderWithQueries(<Required />);
+
+    await waitFor(() => expect(countRequests()).toHaveLength(1));
+    expect(screen.getByText("required: undefined")).toBeInTheDocument();
+    answer(new Response(JSON.stringify({ resourceType: "Bundle", total: 0 })));
+    expect(await screen.findByText("required: false")).toBeInTheDocument();
+  });
+
+  it("never gives false on the server of this app while signed out when the count request answers 401", async () => {
+    status = offered;
+    requiredValues = [];
+    renderWithQueries(
+      <>
+        <Required />
+        <RecordRequired />
+      </>,
+    );
+
+    expect(await screen.findByText("required: true")).toBeInTheDocument();
+    expect(requiredValues).not.toContain(false);
+    expect(countRequests()).toHaveLength(1);
+  });
+
+  it("shows the page on the server of this app when a later FHIR request answers 401 while signed out", async () => {
+    status = offered;
+    let countCalls = 0;
+    countAnswer = () =>
+      countCalls++ === 0
+        ? new Response(JSON.stringify({ resourceType: "Bundle", total: 0 }))
+        : new Response(null, { status: 401 });
+    renderWithQueries(
+      <SignInGate onOpenSettings={vi.fn()}>
+        <Content />
+      </SignInGate>,
+    );
+
+    await screen.findByText(content);
+    expect(
+      await screen.findByRole("button", { name: "Open settings" }),
+    ).toBeInTheDocument();
+    expect(countCalls).toBe(2);
+    const statusRequests = vi
+      .mocked(fetch)
+      .mock.calls.filter(([url]) => String(url).startsWith("/auth/status"));
+    expect(statusRequests).toHaveLength(1);
   });
 
   it("does not read the status again for a 401 while signed out", async () => {

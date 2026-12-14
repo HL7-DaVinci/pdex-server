@@ -29,19 +29,27 @@ interface SignInGateProps {
 
 /**
  * True while the selected server requires a sign-in, and undefined until the
- * deciding answer arrives. For the server of this app, the sign-in status
- * decides and no count request is sent. For each other server, a 401 answer
- * to the Patient count request decides.
+ * deciding answer arrives. A 401 answer to the Patient count request decides.
+ * On the server of this app, a signed-in status gives false and no count
+ * request is sent. A signed-out status does not decide, because that server
+ * can run with no authorization.
  */
 export function useSignInRequired(): boolean | undefined {
   const { serverUrl } = useFhirServer();
   const { server, query: statusQuery } = useSignInStatus(serverUrl);
   const ownServer = server === "/fhir";
-  const authorization = useRequiresAuthorization(!ownServer);
-  if (ownServer ? !statusQuery.isFetched : authorization.isLoading) {
+  const signedIn = statusQuery.data?.signedIn === true;
+  const authorization = useRequiresAuthorization(
+    !ownServer || (statusQuery.isFetched && !signedIn),
+  );
+  if (
+    ownServer
+      ? !statusQuery.isFetched || (!signedIn && authorization.isPending)
+      : authorization.isLoading
+  ) {
     return undefined;
   }
-  return ownServer ? !statusQuery.data?.signedIn : authorization.data === true;
+  return ownServer && signedIn ? false : authorization.data === true;
 }
 
 /**
@@ -58,25 +66,29 @@ export function SignInGate({ children, onOpenSettings }: SignInGateProps) {
   const required = useSignInRequired();
 
   // A 401 on a later FHIR request, for example after the token expired,
-  // repeats the decision. On another server, the gate repeats the count
-  // request. On the server of this app, the gate reads the sign-in status again
-  // only while the status is signed in. A read while signed out removes the
-  // one-time error.
+  // repeats the decision. On the server of this app, the gate reads the
+  // sign-in status again only while the status is signed in. A read while
+  // signed out removes the one-time error. In all other cases, the gate
+  // repeats the count request if its last answer was not 401.
   useEffect(() => {
-    const key = ownServer
-      ? signInStatusKey(server)
-      : patientCountKey(serverUrl);
+    const countKey = patientCountKey(serverUrl);
     return queryClient.getQueryCache().subscribe((event) => {
       if (
-        event.type === "updated" &&
-        event.action.type === "error" &&
-        event.action.error?.status === 401 &&
-        event.query.queryKey[0] === "fhir" &&
-        (ownServer
-          ? queryClient.getQueryData<SignInStatus>(key)?.signedIn === true
-          : queryClient.getQueryData(key) !== true)
+        event.type !== "updated" ||
+        event.action.type !== "error" ||
+        event.action.error?.status !== 401 ||
+        event.query.queryKey[0] !== "fhir"
       ) {
-        queryClient.invalidateQueries({ queryKey: key });
+        return;
+      }
+      const statusKey = signInStatusKey(server);
+      if (
+        ownServer &&
+        queryClient.getQueryData<SignInStatus>(statusKey)?.signedIn === true
+      ) {
+        void queryClient.invalidateQueries({ queryKey: statusKey });
+      } else if (queryClient.getQueryData(countKey) !== true) {
+        void queryClient.invalidateQueries({ queryKey: countKey });
       }
     });
   }, [ownServer, queryClient, server, serverUrl]);

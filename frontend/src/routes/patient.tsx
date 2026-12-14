@@ -1,6 +1,6 @@
 import {
   createFileRoute,
-  Link,
+  Navigate,
   Outlet,
   retainSearchParams,
 } from "@tanstack/react-router";
@@ -18,21 +18,10 @@ export const Route = createFileRoute("/patient")({
 function MemberLayout() {
   const { memberId, isLoading } = useMemberId();
   if (isLoading) return null;
-  if (!memberId) return <NoMember />;
+  // A member belongs to one server, so a change of the server can leave these
+  // pages with no member
+  if (!memberId) return <Navigate to="/" replace />;
   return <MemberPages memberId={memberId} />;
-}
-
-function NoMember() {
-  return (
-    <div className="max-w-lg pt-16 px-6">
-      <p className="text-muted-foreground">
-        This area needs a member of the Patient Access scenario
-      </p>
-      <Link to="/" className="mt-4 inline-block text-primary hover:underline">
-        Back to the start page
-      </Link>
-    </div>
-  );
 }
 
 function MemberPages({ memberId }: { memberId: string }) {

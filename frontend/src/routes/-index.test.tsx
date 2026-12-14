@@ -92,4 +92,27 @@ describe("start route", () => {
       screen.queryByRole("heading", { name: "Patient Search" }),
     ).toBeNull();
   });
+
+  it("shows the scenarios with the patient select on the server of this app when it needs no sign-in", async () => {
+    status = { offered: false, reason: "x", signedIn: false };
+    const bundle = {
+      ...emptyBundle,
+      total: 1,
+      entry: [{ resource: { resourceType: "Patient", id: "pa-1" } }],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        url.startsWith("/auth/status")
+          ? new Response(JSON.stringify(status))
+          : new Response(JSON.stringify(bundle)),
+      ),
+    );
+    renderStartPage();
+
+    expect(
+      await screen.findByRole("heading", { name: "Scenario" }),
+    ).toBeInTheDocument();
+    expect(await screen.findByRole("combobox")).toBeInTheDocument();
+  });
 });
