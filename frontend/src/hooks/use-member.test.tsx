@@ -10,6 +10,9 @@ vi.hoisted(() => {
 });
 
 let status: object;
+const openChoice = JSON.stringify({
+  [`${window.location.origin}/fhir`]: { scenario: "patient", memberId: "pa-1" },
+});
 
 function renderMemberId() {
   const queryClient = new QueryClient({
@@ -23,6 +26,7 @@ function renderMemberId() {
 
 describe("useMemberId", () => {
   beforeEach(() => {
+    sessionStorage.clear();
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response(JSON.stringify(status))),
@@ -62,6 +66,23 @@ describe("useMemberId", () => {
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(result.current.memberId).toBeUndefined();
+  });
+
+  it("gives the member of the open scenario when nobody is signed in", async () => {
+    sessionStorage.setItem("fhir-open-scenario", openChoice);
+    status = { offered: true, signedIn: false };
+    const { result } = renderMemberId();
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.memberId).toBe("pa-1");
+  });
+
+  it("gives the patient of the token over the open scenario when signed in", async () => {
+    sessionStorage.setItem("fhir-open-scenario", openChoice);
+    status = { offered: true, signedIn: true, patient: "1" };
+    const { result } = renderMemberId();
+
+    await waitFor(() => expect(result.current.memberId).toBe("1"));
   });
 
   it("is not loading, with no member, when no sign-in is possible", () => {

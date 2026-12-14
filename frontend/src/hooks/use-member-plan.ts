@@ -25,7 +25,7 @@ export function useMemberPlan(memberId: string): {
     plans,
     plan: selectedPlan(plans, wanted) ?? null,
     setPlan: (reference) =>
-      navigate({
+      void navigate({
         to: ".",
         search: (previous) => ({ ...previous, plan: reference }),
         replace: true,

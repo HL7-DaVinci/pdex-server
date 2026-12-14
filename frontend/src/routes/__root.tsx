@@ -21,9 +21,11 @@ import {
   SignInGate,
   useSignInRequired,
 } from "@/components/sign-in-gate";
+import { useSignInStatus } from "@/components/sign-in-section";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { useFhirServer } from "@/hooks/use-fhir-server";
 import { useMemberId } from "@/hooks/use-member";
 import { NotFoundComponent } from "./-not-found";
 
@@ -50,12 +52,16 @@ function RootComponent() {
   const [requestLogPinned, setRequestLogPinned] = useState(false);
   const { memberId, isLoading: memberLoading } = useMemberId();
   const signInRequired = useSignInRequired();
+  const { serverUrl } = useFhirServer();
+  const { query: statusQuery } = useSignInStatus(serverUrl);
   const navItems =
     memberLoading || signInRequired !== false
       ? []
       : memberId
         ? memberNavItems
-        : patientNavItems;
+        : statusQuery.data?.signedIn
+          ? patientNavItems
+          : [];
 
   return (
     <TooltipProvider>

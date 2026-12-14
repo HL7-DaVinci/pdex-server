@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useEffect } from "react";
-import { PersonPicker } from "@/components/person-picker";
+import { PatientPicker, ScenarioChooser } from "@/components/scenario-chooser";
 import {
   INSECURE_PAGE,
   isInsecurePage,
@@ -11,12 +12,14 @@ import {
   useSignInStatus,
   Value,
 } from "@/components/sign-in-section";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   patientCountKey,
   useRequiresAuthorization,
 } from "@/hooks/use-clinical-api";
 import { useFhirServer } from "@/hooks/use-fhir-server";
+import { useOpenScenario } from "@/hooks/use-open-scenario";
 import { getStoredSignInFields, type SignInStatus } from "@/lib/sign-in";
 
 interface SignInGateProps {
@@ -160,9 +163,9 @@ export function SignInGate({ children, onOpenSettings }: SignInGateProps) {
         )}
       </>
     );
-  // The picker takes the place of the sign-in of an offered method, only for
-  // the server of this app
-  const people =
+  // The patient select is a help of the server of this app only, because only
+  // that server gives the list of people. Another server uses its own sign-in.
+  const picker =
     server === "/fhir" &&
     status !== undefined &&
     (client !== undefined || status.udap?.offered === true) &&
@@ -174,13 +177,15 @@ export function SignInGate({ children, onOpenSettings }: SignInGateProps) {
       <p className="text-sm text-muted-foreground">
         This FHIR server requires authorization.
       </p>
-      {people ? (
-        <PersonPicker server={server} status={status} udapScope={udapScope}>
-          {signIn}
-        </PersonPicker>
-      ) : (
-        signIn
-      )}
+      <ScenarioChooser>
+        {picker ? (
+          <PatientPicker server={server} status={status} udapScope={udapScope}>
+            {signIn}
+          </PatientPicker>
+        ) : (
+          signIn
+        )}
+      </ScenarioChooser>
       {status?.udap?.offered === false && (
         <p className="text-sm text-destructive">{status.udap.reason}</p>
       )}
@@ -199,20 +204,48 @@ function offeredClient(status: SignInStatus) {
   return offered ? status.client : undefined;
 }
 
-/** Shows who is signed in at the selected server, with a Sign out button. */
+/**
+ * Shows who is signed in at the selected server, with a Sign out button. On a
+ * server that needs no sign-in, shows the open scenario with a Leave scenario
+ * button.
+ */
 export function SignedInUser() {
   const { serverUrl } = useFhirServer();
   const {
     server,
     query: { data: status },
   } = useSignInStatus(serverUrl);
+  const required = useSignInRequired();
+  const { openScenario, setOpenScenario } = useOpenScenario();
+  const navigate = useNavigate();
   useReloadAtExpiry(server, status?.signedIn ? status.expiresAt : undefined);
 
+  if (!status?.signedIn && required === false && openScenario) {
+    return (
+      <div className="flex items-center gap-2">
+        <Badge variant="outline">Patient Access</Badge>
+        <span className="font-mono text-xs text-muted-foreground">
+          {`Patient/${openScenario.memberId}`}
+        </span>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            setOpenScenario(undefined);
+            void navigate({ to: "/" });
+          }}
+        >
+          Leave scenario
+        </Button>
+      </div>
+    );
+  }
   if (server === undefined || !status?.signedIn) {
     return null;
   }
   return (
     <div className="flex items-center gap-2">
+      {status.patient && <Badge variant="outline">Patient Access</Badge>}
       <span
         className="max-w-64 truncate text-xs text-muted-foreground"
         title={status.fhirUser}

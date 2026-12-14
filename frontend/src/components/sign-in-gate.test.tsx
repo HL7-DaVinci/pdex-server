@@ -11,7 +11,8 @@ import { useFhirServer } from "@/hooks/use-fhir-server";
 import { DEFAULT_SIGN_IN_SCOPE } from "@/lib/sign-in";
 import { SignedInUser, SignInGate, useSignInRequired } from "./sign-in-gate";
 
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 
 // The server list of the app is read when fhir-config loads, so proxy mode
 // must be on before the imports run
@@ -25,8 +26,13 @@ const { otherServer } = vi.hoisted(() => {
   return { otherServer };
 });
 
-// localStorage keeps the selected server from one test to the next
-beforeEach(() => localStorage.clear());
+// The storage keeps the selected server and the open scenario from one test
+// to the next
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+  navigate.mockClear();
+});
 
 function selectOtherServer() {
   localStorage.setItem("fhir-proxy-server-url", otherServer);
@@ -293,6 +299,24 @@ describe("SignInGate", () => {
     expect(countRequests()).toHaveLength(1);
   });
 
+  it("names the three scenarios and shows no patient select on another server", async () => {
+    status = offered;
+    selectOtherServer();
+    renderGate();
+
+    expect(
+      await screen.findByRole("button", { name: "Open settings" }),
+    ).toBeInTheDocument();
+    for (const name of [
+      "Patient Access",
+      "Provider Access",
+      "Payer-to-Payer",
+    ]) {
+      expect(screen.getByRole("heading", { name })).toBeInTheDocument();
+    }
+    expect(screen.queryByRole("combobox")).toBeNull();
+  });
+
   it("shows the content and the reason of a failed sign-in when the count request does not answer 401", async () => {
     status = { ...offered, error: "The sign-in failed" };
     countAnswer = () =>
@@ -355,5 +379,122 @@ describe("SignedInUser", () => {
 
     const label = await screen.findByText("Signed in as Practitioner/123");
     expect(label).toHaveAttribute("title", fhirUser);
+  });
+
+  it("names the scenario of a patient sign-in on the own server", async () => {
+    const fhirUser = `${window.location.origin}/fhir/Patient/1002`;
+    status = { ...offered, signedIn: true, fhirUser, patient: "1002" };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(status))),
+    );
+    renderWithQueries(<SignedInUser />);
+
+    expect(await screen.findByText("Patient Access")).toBeInTheDocument();
+    expect(screen.getByText("Signed in as Patient/1002")).toBeInTheDocument();
+  });
+
+  it("names the scenario of a patient sign-in on another server", async () => {
+    selectOtherServer();
+    status = { ...offered, signedIn: true, patient: "1002" };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(status))),
+    );
+    renderWithQueries(<SignedInUser />);
+
+    expect(await screen.findByText("Patient Access")).toBeInTheDocument();
+  });
+
+  it("names no scenario for a sign-in with no patient", async () => {
+    const fhirUser = `${window.location.origin}/fhir/Practitioner/123`;
+    status = { ...offered, signedIn: true, fhirUser };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(status))),
+    );
+    renderWithQueries(<SignedInUser />);
+
+    await screen.findByText("Signed in as Practitioner/123");
+    expect(screen.queryByText("Patient Access")).toBeNull();
+  });
+
+  /** Answers the status and a count request that needs no sign-in. */
+  function stubOpenServer() {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        url.startsWith("/auth/status")
+          ? new Response(JSON.stringify(status))
+          : new Response(JSON.stringify({ resourceType: "Bundle", total: 0 })),
+      ),
+    );
+  }
+
+  function storeChoice(serverUrl: string) {
+    sessionStorage.setItem(
+      "fhir-open-scenario",
+      JSON.stringify({
+        [serverUrl]: { scenario: "patient", memberId: "pa-1" },
+      }),
+    );
+  }
+
+  it("shows the open scenario with no login in the app config", async () => {
+    storeChoice(`${window.location.origin}/fhir`);
+    stubOpenServer();
+    const config = window.APP_CONFIG;
+    window.APP_CONFIG = { ...config, login: undefined };
+    try {
+      renderWithQueries(<SignedInUser />);
+
+      expect(await screen.findByText("Patient Access")).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Leave scenario" }),
+      ).toBeInTheDocument();
+    } finally {
+      window.APP_CONFIG = config;
+    }
+  });
+
+  it("shows the open scenario of a server that needs no sign-in, and leaves it", async () => {
+    selectOtherServer();
+    storeChoice(otherServer);
+    status = offered;
+    stubOpenServer();
+    renderWithQueries(<SignedInUser />);
+
+    expect(await screen.findByText("Patient Access")).toBeInTheDocument();
+    expect(screen.getByText("Patient/pa-1")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Leave scenario" }));
+
+    expect(
+      JSON.parse(sessionStorage.getItem("fhir-open-scenario") ?? ""),
+    ).toEqual({});
+    expect(screen.queryByText("Patient Access")).toBeNull();
+    expect(navigate).toHaveBeenCalledWith({ to: "/" });
+  });
+
+  it("shows no open scenario while the server requires a sign-in", async () => {
+    selectOtherServer();
+    storeChoice(otherServer);
+    status = offered;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        url.startsWith("/auth/status")
+          ? new Response(JSON.stringify(status))
+          : new Response(null, { status: 401 }),
+      ),
+    );
+    renderWithQueries(
+      <>
+        <Required />
+        <SignedInUser />
+      </>,
+    );
+
+    await screen.findByText("required: true");
+    expect(screen.queryByText("Patient Access")).toBeNull();
   });
 });

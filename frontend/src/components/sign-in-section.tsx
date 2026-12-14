@@ -48,7 +48,7 @@ export function signInStatusKey(server: string | undefined) {
  */
 async function reload(queryClient: QueryClient, server: string) {
   await queryClient.invalidateQueries({ queryKey: signInStatusKey(server) });
-  queryClient.invalidateQueries({
+  void queryClient.invalidateQueries({
     queryKey: ["fhir"],
     // The server of this app answers 401 with no token, and the gate replaces
     // the content with the sign-in page, so the content does not read again.
@@ -188,7 +188,7 @@ export function SignOutButton({ server }: { server: string }) {
       // The start route sends a signed-in member to /patient, so it must see
       // the status after the sign-out
       await reload(queryClient, server);
-      navigate({ to: "/" });
+      void navigate({ to: "/" });
     },
   });
 
@@ -326,7 +326,7 @@ function ClientForm({ server, status }: SignInPartProps) {
       saveClient({ server, method: "client", ...fields, clientSecret }),
     onSuccess: () => {
       setClientSecret("");
-      queryClient.invalidateQueries({ queryKey: signInStatusKey(server) });
+      void queryClient.invalidateQueries({ queryKey: signInStatusKey(server) });
     },
   });
   const handleSave = () => {

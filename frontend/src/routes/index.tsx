@@ -4,7 +4,12 @@ import { useMemo, useState } from "react";
 import { ClinicalTable } from "@/components/clinical-table";
 import { PatientSearch } from "@/components/patient-search";
 import { QueryError } from "@/components/query-error";
+import {
+  OpenPatientPicker,
+  ScenarioChooser,
+} from "@/components/scenario-chooser";
 import { useSignInRequired } from "@/components/sign-in-gate";
+import { useSignInStatus } from "@/components/sign-in-section";
 import { TablePagination } from "@/components/table-pagination";
 import { useFhirServer } from "@/hooks/use-fhir-server";
 import { useMemberId } from "@/hooks/use-member";
@@ -17,12 +22,13 @@ import {
 } from "@/lib/clinical-formatters";
 
 export const Route = createFileRoute("/")({
-  component: PatientSearchPage,
+  component: StartPage,
 });
 
-function PatientSearchPage() {
+function StartPage() {
   const { serverUrl } = useFhirServer();
   const { memberId, isLoading } = useMemberId();
+  const { query: statusQuery } = useSignInStatus(serverUrl);
   // After a sign-out, the router shows this route before the gate shows the
   // sign-in page, and the list must not send a request with no token
   const signInRequired = useSignInRequired();
@@ -30,9 +36,23 @@ function PatientSearchPage() {
   if (isLoading || signInRequired !== false) return null;
   if (memberId) return <Navigate to="/patient" replace />;
 
-  // A page link belongs to one server, so the key starts the list at page 1
-  // with no filter when the server changes
-  return <PatientList key={serverUrl} />;
+  if (statusQuery.data?.signedIn) {
+    // A page link belongs to one server, so the key starts the list at page 1
+    // with no filter when the server changes
+    return <PatientList key={serverUrl} />;
+  }
+
+  return (
+    <div className="p-6 space-y-3 max-w-xl">
+      <h2 className="text-base font-semibold">Scenario</h2>
+      <p className="text-sm text-muted-foreground">
+        This FHIR server did not answer 401, so the app starts no sign-in.
+      </p>
+      <ScenarioChooser>
+        <OpenPatientPicker key={serverUrl} />
+      </ScenarioChooser>
+    </div>
+  );
 }
 
 function PatientList() {

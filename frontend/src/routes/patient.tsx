@@ -26,10 +26,10 @@ function NoMember() {
   return (
     <div className="max-w-lg pt-16 px-6">
       <p className="text-muted-foreground">
-        This area is for a signed-in member
+        This area needs a member of the Patient Access scenario
       </p>
       <Link to="/" className="mt-4 inline-block text-primary hover:underline">
-        Back to Patient Search
+        Back to the start page
       </Link>
     </div>
   );

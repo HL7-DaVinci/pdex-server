@@ -1,0 +1,95 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen } from "@testing-library/react";
+import type { ComponentType, ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Route } from "./index";
+
+vi.mock("@tanstack/react-router", () => ({
+  createFileRoute: () => (options: object) => ({ options }),
+  Navigate: ({ to }: { to: string }) => <p>{`Navigate to ${to}`}</p>,
+  Link: ({ children }: { children: ReactNode }) => <a href="/">{children}</a>,
+  useNavigate: () => vi.fn(),
+}));
+
+// The server list of the app is read when fhir-config loads, so proxy mode
+// must be on before the imports run
+const { otherServer } = vi.hoisted(() => {
+  const otherServer = "https://other.example.org/fhir";
+  window.APP_CONFIG = {
+    proxy: { passthrough: false },
+    login: {},
+    fhirServers: [{ name: "Other", url: otherServer }],
+  };
+  return { otherServer };
+});
+
+const emptyBundle = { resourceType: "Bundle", type: "searchset", total: 0 };
+let status: object;
+
+function renderStartPage() {
+  const StartPage = Route.options.component as ComponentType;
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <StartPage />
+    </QueryClientProvider>,
+  );
+}
+
+describe("start route", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        url.startsWith("/auth/status")
+          ? new Response(JSON.stringify(status))
+          : new Response(JSON.stringify(emptyBundle)),
+      ),
+    );
+  });
+
+  it("goes to the member pages when the token names a patient", async () => {
+    status = { offered: true, signedIn: true, patient: "1" };
+    renderStartPage();
+
+    expect(await screen.findByText("Navigate to /patient")).toBeInTheDocument();
+  });
+
+  it("shows the patient list when signed in with no patient", async () => {
+    status = { offered: true, signedIn: true };
+    renderStartPage();
+
+    expect(
+      await screen.findByRole("heading", { name: "Patient Search" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Scenario" })).toBeNull();
+  });
+
+  it("shows the scenarios on a server that needs no sign-in", async () => {
+    localStorage.setItem("fhir-proxy-server-url", otherServer);
+    status = { offered: true, signedIn: false };
+    renderStartPage();
+
+    expect(
+      await screen.findByRole("heading", { name: "Scenario" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "This FHIR server did not answer 401, so the app starts no sign-in.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Patient Access" }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText("This server has no Patient resources."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Patient Search" }),
+    ).toBeNull();
+  });
+});
