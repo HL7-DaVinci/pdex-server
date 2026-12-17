@@ -1,0 +1,67 @@
+import { skipToken, useQuery } from "@tanstack/react-query";
+import type { FhirResource } from "fhir/r4";
+import { ClinicalTable } from "@/components/clinical-table";
+import { JsonButton } from "@/components/member/fhir-details";
+import { QueryError } from "@/components/query-error";
+import { fhirRequest } from "@/hooks/use-fhir-api";
+import { parseNdjson } from "@/lib/async-job";
+
+const NO_RESOURCE_TYPE = "(no resourceType)";
+
+/** The lines of an ndjson file of an async job, read once for all views. With no `url` nothing is read. */
+export function useNdjsonFile(url: string | undefined) {
+  return useQuery({
+    queryKey: ["fhir", "async-job-file", url],
+    queryFn:
+      url === undefined
+        ? skipToken
+        : async () => {
+            // The default Accept can give a Binary resource in place of the ndjson
+            const { text } = await fhirRequest(url, {
+              headers: { Accept: "application/fhir+ndjson" },
+            });
+            return { ...parseNdjson(text), text };
+          },
+    meta: { handledErrors: "all" },
+  });
+}
+
+/** One row for each line of an ndjson file of an async job. */
+export function NdjsonFile({ url }: { url: string }) {
+  const query = useNdjsonFile(url);
+  const resources = (query.data?.resources ?? []) as FhirResource[];
+  const badLines = query.data?.badLines ?? [];
+
+  return (
+    <div className="space-y-2">
+      <p className="font-mono text-xs break-all">{`GET ${url}`}</p>
+      <QueryError error={query.error} />
+      {badLines.length > 0 && (
+        <p className="text-sm text-destructive">
+          {`Lines that are not a JSON object: ${badLines.join(", ")}`}
+        </p>
+      )}
+      <ClinicalTable
+        columns={[
+          {
+            header: "Resource type",
+            accessor: (resource) => resource.resourceType ?? NO_RESOURCE_TYPE,
+          },
+          {
+            header: "ID",
+            accessor: (resource) => resource.id ?? "-",
+            className: "font-mono text-xs",
+          },
+          {
+            header: "JSON",
+            accessor: (resource) => <JsonButton resource={resource} />,
+          },
+        ]}
+        data={resources}
+        keyExtractor={(_, index) => index}
+        loading={query.isLoading}
+        emptyMessage="No resources in the file"
+      />
+    </div>
+  );
+}

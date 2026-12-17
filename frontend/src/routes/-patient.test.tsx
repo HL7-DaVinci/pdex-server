@@ -58,4 +58,21 @@ describe("member route", () => {
 
     expect(await screen.findByText("Navigate to /")).toBeInTheDocument();
   });
+
+  it("goes to the start page with a provider scenario", async () => {
+    sessionStorage.setItem(
+      "fhir-open-scenario",
+      JSON.stringify({
+        [`${window.location.origin}/fhir`]: { scenario: "provider" },
+      }),
+    );
+    const MemberLayout = Route.options.component as ComponentType;
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemberLayout />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Navigate to /")).toBeInTheDocument();
+  });
 });

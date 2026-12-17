@@ -387,6 +387,10 @@ describe("SignInGate", () => {
     ]) {
       expect(screen.getByRole("heading", { name })).toBeInTheDocument();
     }
+    expect(
+      screen.getByText("The B2B sign-in is not built.", { exact: false }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("Not built.")).toHaveLength(1);
     expect(screen.queryByRole("combobox")).toBeNull();
   });
 
@@ -545,6 +549,28 @@ describe("SignedInUser", () => {
       JSON.parse(sessionStorage.getItem("fhir-open-scenario") ?? ""),
     ).toEqual({});
     expect(screen.queryByText("Patient Access")).toBeNull();
+    expect(navigate).toHaveBeenCalledWith({ to: "/" });
+  });
+
+  it("shows the provider scenario with no patient, and leaves it", async () => {
+    selectOtherServer();
+    sessionStorage.setItem(
+      "fhir-open-scenario",
+      JSON.stringify({ [otherServer]: { scenario: "provider" } }),
+    );
+    status = offered;
+    stubOpenServer();
+    renderWithQueries(<SignedInUser />);
+
+    expect(await screen.findByText("Provider Access")).toBeInTheDocument();
+    expect(screen.queryByText("Patient Access")).toBeNull();
+    expect(screen.queryByText(/Patient\//)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Leave scenario" }));
+
+    expect(
+      JSON.parse(sessionStorage.getItem("fhir-open-scenario") ?? ""),
+    ).toEqual({});
+    expect(screen.queryByText("Provider Access")).toBeNull();
     expect(navigate).toHaveBeenCalledWith({ to: "/" });
   });
 

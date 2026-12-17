@@ -5,9 +5,8 @@ import { JsonViewerDialog } from "@/components/json-viewer-dialog";
 import { Button } from "@/components/ui/button";
 
 function typeAndId(resource: FhirResource): string {
-  return resource.id
-    ? `${resource.resourceType}/${resource.id}`
-    : resource.resourceType;
+  const type = resource.resourceType ?? "(no resourceType)";
+  return resource.id ? `${type}/${resource.id}` : type;
 }
 
 export function JsonButton({ resource }: { resource: FhirResource }) {

@@ -120,9 +120,16 @@ function ScenarioCard({
 
 /**
  * Shows the PDex scenarios. `children` is the content of the Patient Access
- * card. The other scenarios do not sign in.
+ * card and `provider` the content of the Provider Access card. The other
+ * scenarios do not sign in.
  */
-export function ScenarioChooser({ children }: { children: ReactNode }) {
+export function ScenarioChooser({
+  children,
+  provider,
+}: {
+  children: ReactNode;
+  provider: ReactNode;
+}) {
   return (
     <>
       <p className="text-sm">Choose a scenario for this browser session.</p>
@@ -136,7 +143,7 @@ export function ScenarioChooser({ children }: { children: ReactNode }) {
         title="Provider Access"
         description="The app server gets a B2B token (client credentials with hl7-b2b) for a provider organization."
       >
-        <p className="text-sm">Not built.</p>
+        {provider}
       </ScenarioCard>
       <ScenarioCard
         title="Payer-to-Payer"
@@ -250,5 +257,22 @@ export function OpenPatientPicker() {
         Start
       </Button>
     </>
+  );
+}
+
+/** Starts the Provider Access scenario on a server that needs no sign-in. */
+export function OpenProviderStart() {
+  const { setOpenScenario } = useOpenScenario();
+  const navigate = useNavigate();
+  return (
+    <Button
+      size="sm"
+      onClick={() => {
+        setOpenScenario({ scenario: "provider" });
+        void navigate({ to: "/provider" });
+      }}
+    >
+      Start
+    </Button>
   );
 }

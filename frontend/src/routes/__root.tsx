@@ -5,6 +5,7 @@ import {
   ArrowLeftRight,
   ClipboardCheck,
   FileText,
+  Search,
   Settings,
   ShieldCheck,
   Users,
@@ -26,11 +27,11 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useFhirServer } from "@/hooks/use-fhir-server";
-import { useMemberId } from "@/hooks/use-member";
+import { useMemberId, useProviderScenario } from "@/hooks/use-member";
 import { NotFoundComponent } from "./-not-found";
 
 const patientNavItems = [{ label: "Patients", to: "/", icon: Users }] as const;
-const exactNavTargets = new Set<string>(["/", "/patient"]);
+const exactNavTargets = new Set<string>(["/", "/patient", "/provider"]);
 const memberNavItems = [
   { label: "Patient record", to: "/patient", icon: FileText },
   {
@@ -39,6 +40,10 @@ const memberNavItems = [
     icon: ClipboardCheck,
   },
   { label: "Consent", to: "/patient/consent", icon: ShieldCheck },
+] as const;
+const providerNavItems = [
+  { label: "Match", to: "/provider", icon: Search },
+  { label: "Groups", to: "/provider/groups", icon: Users },
 ] as const;
 
 export const Route = createRootRoute({
@@ -51,6 +56,7 @@ function RootComponent() {
   const [requestLogOpen, setRequestLogOpen] = useState(false);
   const [requestLogPinned, setRequestLogPinned] = useState(false);
   const { memberId, isLoading: memberLoading } = useMemberId();
+  const { provider } = useProviderScenario();
   const signInRequired = useSignInRequired();
   const { serverUrl } = useFhirServer();
   const { query: statusQuery } = useSignInStatus(serverUrl);
@@ -59,9 +65,11 @@ function RootComponent() {
       ? []
       : memberId
         ? memberNavItems
-        : statusQuery.data?.signedIn
-          ? patientNavItems
-          : [];
+        : provider
+          ? providerNavItems
+          : statusQuery.data?.signedIn
+            ? patientNavItems
+            : [];
 
   return (
     <TooltipProvider>

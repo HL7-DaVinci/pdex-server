@@ -22,6 +22,10 @@ export interface FhirError extends Error {
   url?: string;
   method?: string;
   operationOutcome?: OperationOutcome;
+  /** The body text of the answer. */
+  body?: string;
+  /** The Retry-After header of the answer. */
+  retryAfter?: string;
 }
 
 /** The caller deals with these HTTP status codes (or with each error), so the common report does not show them. */
@@ -85,10 +89,11 @@ function toLogBody(text: string): unknown {
   }
 }
 
-export async function fhirFetch<T>(
+/** Sends the request, logs it and throws a FhirError for an answer that is not ok. */
+async function sendFhirRequest(
   url: string,
   init?: RequestInit,
-): Promise<T> {
+): Promise<{ response: Response; text: string }> {
   const requestUrl = toRequestUrl(url);
   const headers = fhirRequestHeaders(url);
   new Headers(init?.headers).forEach((value, name) => {
@@ -148,6 +153,8 @@ export async function fhirFetch<T>(
     error.status = response.status;
     error.url = url;
     error.method = method;
+    error.body = responseText;
+    error.retryAfter = response.headers.get("Retry-After") ?? undefined;
     const contentType = response.headers.get("Content-Type") ?? "";
     // The proxy gives the reason for its own errors as plain text
     if (
@@ -173,7 +180,24 @@ export async function fhirFetch<T>(
     throw error;
   }
 
+  return { response, text: responseText };
+}
+
+export async function fhirFetch<T>(
+  url: string,
+  init?: RequestInit,
+): Promise<T> {
+  const { response } = await sendFhirRequest(url, init);
   return response.json();
+}
+
+/** The raw answer, for a body that is empty or not JSON. */
+export async function fhirRequest(
+  url: string,
+  init?: RequestInit,
+): Promise<{ status: number; headers: Headers; text: string }> {
+  const { response, text } = await sendFhirRequest(url, init);
+  return { status: response.status, headers: response.headers, text };
 }
 
 interface MetadataResult {

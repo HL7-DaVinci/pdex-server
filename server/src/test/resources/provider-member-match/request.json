@@ -1,0 +1,590 @@
+{
+  "resourceType": "Parameters",
+  "meta": {
+    "profile": [
+      "http://hl7.org/fhir/us/davinci-pdex/StructureDefinition/provider-parameters-multi-member-match-bundle-in"
+    ]
+  },
+  "parameter": [
+    {
+      "name": "MemberBundle",
+      "part": [
+        {
+          "name": "MemberPatient",
+          "resource": {
+            "resourceType": "Patient",
+            "id": "req-patient-1",
+            "identifier": [
+              {
+                "type": {
+                  "coding": [
+                    {
+                      "system": "http://terminology.hl7.org/CodeSystem/v2-0203",
+                      "code": "MB"
+                    }
+                  ]
+                },
+                "system": "http://example.org/provider-org/patient-ids",
+                "value": "PAT-001"
+              }
+            ],
+            "name": [
+              {
+                "use": "official",
+                "family": "Marquez",
+                "given": [
+                  "Elena"
+                ]
+              }
+            ],
+            "gender": "female",
+            "birthDate": "1979-03-14"
+          }
+        },
+        {
+          "name": "CoverageToMatch",
+          "resource": {
+            "resourceType": "Coverage",
+            "id": "req-coverage-1",
+            "status": "draft",
+            "type": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/v3-ActCode",
+                  "code": "HIP",
+                  "display": "health insurance plan policy"
+                }
+              ]
+            },
+            "subscriber": {
+              "reference": "Patient/req-patient-1"
+            },
+            "subscriberId": "LHP-204817",
+            "beneficiary": {
+              "reference": "Patient/req-patient-1"
+            },
+            "relationship": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/subscriber-relationship",
+                  "code": "self"
+                }
+              ]
+            },
+            "payor": [
+              {
+                "identifier": {
+                  "system": "http://hl7.org/fhir/sid/us-npi",
+                  "value": "1999900016"
+                },
+                "display": "Lakeshore Health Plan"
+              }
+            ]
+          }
+        },
+        {
+          "name": "Consent",
+          "resource": {
+            "resourceType": "Consent",
+            "id": "req-attestation-1",
+            "status": "active",
+            "scope": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/consentscope",
+                  "code": "patient-privacy"
+                }
+              ]
+            },
+            "category": [
+              {
+                "coding": [
+                  {
+                    "system": "http://terminology.hl7.org/CodeSystem/v3-ActCode",
+                    "code": "IDSCL",
+                    "display": "Information Disclosure"
+                  }
+                ]
+              },
+              {
+                "coding": [
+                  {
+                    "system": "http://loinc.org",
+                    "code": "64292-6",
+                    "display": "Release of information consent"
+                  }
+                ]
+              }
+            ],
+            "patient": {
+              "reference": "Patient/req-patient-1"
+            },
+            "dateTime": "2026-12-01",
+            "performer": [
+              {
+                "identifier": {
+                  "system": "http://hl7.org/fhir/sid/us-npi",
+                  "value": "1999900032"
+                }
+              }
+            ],
+            "organization": [
+              {
+                "identifier": {
+                  "system": "http://hl7.org/fhir/sid/us-npi",
+                  "value": "1999900024"
+                }
+              }
+            ],
+            "policy": [
+              {
+                "uri": "https://example.org/provider-attestation-policy"
+              }
+            ],
+            "provision": {
+              "type": "permit",
+              "period": {
+                "start": "2026-12-01"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "MemberBundle",
+      "part": [
+        {
+          "name": "MemberPatient",
+          "resource": {
+            "resourceType": "Patient",
+            "id": "req-patient-2",
+            "identifier": [
+              {
+                "type": {
+                  "coding": [
+                    {
+                      "system": "http://terminology.hl7.org/CodeSystem/v2-0203",
+                      "code": "MB"
+                    }
+                  ]
+                },
+                "system": "http://example.org/provider-org/patient-ids",
+                "value": "PAT-002"
+              }
+            ],
+            "name": [
+              {
+                "use": "official",
+                "family": "Okafor",
+                "given": [
+                  "Tomas"
+                ]
+              }
+            ],
+            "gender": "male",
+            "birthDate": "1964-09-02"
+          }
+        },
+        {
+          "name": "CoverageToMatch",
+          "resource": {
+            "resourceType": "Coverage",
+            "id": "req-coverage-2",
+            "status": "draft",
+            "type": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/v3-ActCode",
+                  "code": "HIP",
+                  "display": "health insurance plan policy"
+                }
+              ]
+            },
+            "subscriber": {
+              "reference": "Patient/req-patient-2"
+            },
+            "subscriberId": "LHP-318642",
+            "beneficiary": {
+              "reference": "Patient/req-patient-2"
+            },
+            "relationship": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/subscriber-relationship",
+                  "code": "self"
+                }
+              ]
+            },
+            "payor": [
+              {
+                "identifier": {
+                  "system": "http://hl7.org/fhir/sid/us-npi",
+                  "value": "1999900016"
+                },
+                "display": "Lakeshore Health Plan"
+              }
+            ]
+          }
+        },
+        {
+          "name": "Consent",
+          "resource": {
+            "resourceType": "Consent",
+            "id": "req-attestation-2",
+            "status": "active",
+            "scope": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/consentscope",
+                  "code": "patient-privacy"
+                }
+              ]
+            },
+            "category": [
+              {
+                "coding": [
+                  {
+                    "system": "http://terminology.hl7.org/CodeSystem/v3-ActCode",
+                    "code": "IDSCL",
+                    "display": "Information Disclosure"
+                  }
+                ]
+              },
+              {
+                "coding": [
+                  {
+                    "system": "http://loinc.org",
+                    "code": "64292-6",
+                    "display": "Release of information consent"
+                  }
+                ]
+              }
+            ],
+            "patient": {
+              "reference": "Patient/req-patient-2"
+            },
+            "dateTime": "2026-12-01",
+            "performer": [
+              {
+                "identifier": {
+                  "system": "http://hl7.org/fhir/sid/us-npi",
+                  "value": "1999900032"
+                }
+              }
+            ],
+            "organization": [
+              {
+                "identifier": {
+                  "system": "http://hl7.org/fhir/sid/us-npi",
+                  "value": "1999900024"
+                }
+              }
+            ],
+            "policy": [
+              {
+                "uri": "https://example.org/provider-attestation-policy"
+              }
+            ],
+            "provision": {
+              "type": "permit",
+              "period": {
+                "start": "2026-12-01"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "MemberBundle",
+      "part": [
+        {
+          "name": "MemberPatient",
+          "resource": {
+            "resourceType": "Patient",
+            "id": "req-patient-3",
+            "identifier": [
+              {
+                "type": {
+                  "coding": [
+                    {
+                      "system": "http://terminology.hl7.org/CodeSystem/v2-0203",
+                      "code": "MB"
+                    }
+                  ]
+                },
+                "system": "http://example.org/provider-org/patient-ids",
+                "value": "PAT-003"
+              }
+            ],
+            "name": [
+              {
+                "use": "official",
+                "family": "Raman",
+                "given": [
+                  "Priya"
+                ]
+              }
+            ],
+            "gender": "female",
+            "birthDate": "1991-06-27"
+          }
+        },
+        {
+          "name": "CoverageToMatch",
+          "resource": {
+            "resourceType": "Coverage",
+            "id": "req-coverage-3",
+            "status": "draft",
+            "type": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/v3-ActCode",
+                  "code": "HIP",
+                  "display": "health insurance plan policy"
+                }
+              ]
+            },
+            "subscriber": {
+              "reference": "Patient/req-patient-3"
+            },
+            "subscriberId": "LHP-427905",
+            "beneficiary": {
+              "reference": "Patient/req-patient-3"
+            },
+            "relationship": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/subscriber-relationship",
+                  "code": "self"
+                }
+              ]
+            },
+            "payor": [
+              {
+                "identifier": {
+                  "system": "http://hl7.org/fhir/sid/us-npi",
+                  "value": "1999900016"
+                },
+                "display": "Lakeshore Health Plan"
+              }
+            ]
+          }
+        },
+        {
+          "name": "Consent",
+          "resource": {
+            "resourceType": "Consent",
+            "id": "req-attestation-3",
+            "status": "active",
+            "scope": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/consentscope",
+                  "code": "patient-privacy"
+                }
+              ]
+            },
+            "category": [
+              {
+                "coding": [
+                  {
+                    "system": "http://terminology.hl7.org/CodeSystem/v3-ActCode",
+                    "code": "IDSCL",
+                    "display": "Information Disclosure"
+                  }
+                ]
+              },
+              {
+                "coding": [
+                  {
+                    "system": "http://loinc.org",
+                    "code": "64292-6",
+                    "display": "Release of information consent"
+                  }
+                ]
+              }
+            ],
+            "patient": {
+              "reference": "Patient/req-patient-3"
+            },
+            "dateTime": "2026-12-01",
+            "performer": [
+              {
+                "identifier": {
+                  "system": "http://hl7.org/fhir/sid/us-npi",
+                  "value": "1999900032"
+                }
+              }
+            ],
+            "organization": [
+              {
+                "identifier": {
+                  "system": "http://hl7.org/fhir/sid/us-npi",
+                  "value": "1999900024"
+                }
+              }
+            ],
+            "policy": [
+              {
+                "uri": "https://example.org/provider-attestation-policy"
+              }
+            ],
+            "provision": {
+              "type": "permit",
+              "period": {
+                "start": "2026-12-01"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "MemberBundle",
+      "part": [
+        {
+          "name": "MemberPatient",
+          "resource": {
+            "resourceType": "Patient",
+            "id": "req-patient-4",
+            "identifier": [
+              {
+                "type": {
+                  "coding": [
+                    {
+                      "system": "http://terminology.hl7.org/CodeSystem/v2-0203",
+                      "code": "MB"
+                    }
+                  ]
+                },
+                "system": "http://example.org/provider-org/patient-ids",
+                "value": "PAT-004"
+              }
+            ],
+            "name": [
+              {
+                "use": "official",
+                "family": "Whitfield",
+                "given": [
+                  "Dana"
+                ]
+              }
+            ],
+            "gender": "female",
+            "birthDate": "1985-01-19"
+          }
+        },
+        {
+          "name": "CoverageToMatch",
+          "resource": {
+            "resourceType": "Coverage",
+            "id": "req-coverage-4",
+            "status": "draft",
+            "type": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/v3-ActCode",
+                  "code": "HIP",
+                  "display": "health insurance plan policy"
+                }
+              ]
+            },
+            "subscriber": {
+              "reference": "Patient/req-patient-4"
+            },
+            "subscriberId": "LHP-999001",
+            "beneficiary": {
+              "reference": "Patient/req-patient-4"
+            },
+            "relationship": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/subscriber-relationship",
+                  "code": "self"
+                }
+              ]
+            },
+            "payor": [
+              {
+                "identifier": {
+                  "system": "http://hl7.org/fhir/sid/us-npi",
+                  "value": "1999900016"
+                },
+                "display": "Lakeshore Health Plan"
+              }
+            ]
+          }
+        },
+        {
+          "name": "Consent",
+          "resource": {
+            "resourceType": "Consent",
+            "id": "req-attestation-4",
+            "status": "active",
+            "scope": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/consentscope",
+                  "code": "patient-privacy"
+                }
+              ]
+            },
+            "category": [
+              {
+                "coding": [
+                  {
+                    "system": "http://terminology.hl7.org/CodeSystem/v3-ActCode",
+                    "code": "IDSCL",
+                    "display": "Information Disclosure"
+                  }
+                ]
+              },
+              {
+                "coding": [
+                  {
+                    "system": "http://loinc.org",
+                    "code": "64292-6",
+                    "display": "Release of information consent"
+                  }
+                ]
+              }
+            ],
+            "patient": {
+              "reference": "Patient/req-patient-4"
+            },
+            "dateTime": "2026-12-01",
+            "performer": [
+              {
+                "identifier": {
+                  "system": "http://hl7.org/fhir/sid/us-npi",
+                  "value": "1999900032"
+                }
+              }
+            ],
+            "organization": [
+              {
+                "identifier": {
+                  "system": "http://hl7.org/fhir/sid/us-npi",
+                  "value": "1999900024"
+                }
+              }
+            ],
+            "policy": [
+              {
+                "uri": "https://example.org/provider-attestation-policy"
+              }
+            ],
+            "provision": {
+              "type": "permit",
+              "period": {
+                "start": "2026-12-01"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

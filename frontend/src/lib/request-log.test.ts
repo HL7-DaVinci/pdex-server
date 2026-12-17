@@ -81,13 +81,13 @@ describe("summarizeBody", () => {
         total: 23,
         entry,
       }),
-    ).toBe("searchset · total 23 · 20 entries");
+    ).toBe("searchset, total 23, 20 entries");
     expect(
       summarizeBody({ resourceType: "Bundle", type: "searchset", entry: [{}] }),
-    ).toBe("searchset · 1 entry");
+    ).toBe("searchset, 1 entry");
     expect(
       summarizeBody({ resourceType: "Bundle", type: "searchset", total: 0 }),
-    ).toBe("searchset · total 0 · 0 entries");
+    ).toBe("searchset, total 0, 0 entries");
   });
 
   it("summarizes the first issue of an OperationOutcome", () => {
@@ -97,13 +97,13 @@ describe("summarizeBody", () => {
         resourceType: "OperationOutcome",
         issue: [{ ...issue, diagnostics: "Access denied" }, issue],
       }),
-    ).toBe("error forbidden · Access denied");
+    ).toBe("error forbidden: Access denied");
     expect(
       summarizeBody({
         resourceType: "OperationOutcome",
         issue: [{ ...issue, details: { text: "No access" } }],
       }),
-    ).toBe("error forbidden · No access");
+    ).toBe("error forbidden: No access");
     expect(
       summarizeBody({ resourceType: "OperationOutcome", issue: [issue] }),
     ).toBe("error forbidden");

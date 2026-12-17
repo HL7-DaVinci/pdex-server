@@ -91,13 +91,13 @@ export function summarizeBody(body: unknown): string {
       `${count} ${count === 1 ? "entry" : "entries"}`,
     ]
       .filter(Boolean)
-      .join(" · ");
+      .join(", ");
   }
   const issue = resource.issue?.[0];
   if (resource.resourceType === "OperationOutcome" && issue) {
     const text = issue.diagnostics || issue.details?.text;
     const head = `${issue.severity} ${issue.code}`;
-    return text ? `${head} · ${text}` : head;
+    return text ? `${head}: ${text}` : head;
   }
   return typeof resource.id === "string"
     ? `${resource.resourceType}/${resource.id}`

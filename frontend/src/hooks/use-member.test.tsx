@@ -77,6 +77,20 @@ describe("useMemberId", () => {
     expect(result.current.memberId).toBe("pa-1");
   });
 
+  it("gives undefined for a provider scenario", async () => {
+    sessionStorage.setItem(
+      "fhir-open-scenario",
+      JSON.stringify({
+        [`${window.location.origin}/fhir`]: { scenario: "provider" },
+      }),
+    );
+    status = { offered: true, signedIn: false };
+    const { result } = renderMemberId();
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.memberId).toBeUndefined();
+  });
+
   it("gives the patient of the token over the open scenario when signed in", async () => {
     sessionStorage.setItem("fhir-open-scenario", openChoice);
     status = { offered: true, signedIn: true, patient: "1" };

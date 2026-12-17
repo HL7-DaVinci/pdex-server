@@ -2,10 +2,9 @@ import { useCallback, useSyncExternalStore } from "react";
 import { useFhirServer } from "./use-fhir-server";
 
 /** The scenario that the tester chose on a target that needs no sign-in. */
-export interface OpenScenario {
-  scenario: "patient";
-  memberId: string;
-}
+export type OpenScenario =
+  | { scenario: "patient"; memberId: string }
+  | { scenario: "provider" };
 
 const STORAGE_KEY = "fhir-open-scenario";
 
@@ -65,8 +64,19 @@ function parseScenarios(raw: string | null): Record<string, unknown> {
 }
 
 function isOpenScenario(value: unknown): value is OpenScenario {
-  const entry = value as Partial<OpenScenario> | null | undefined;
-  return entry?.scenario === "patient" && typeof entry.memberId === "string";
+  const entry = value as { scenario?: unknown; memberId?: unknown } | null;
+  return entry?.scenario === "patient"
+    ? typeof entry.memberId === "string"
+    : entry?.scenario === "provider";
+}
+
+/** True when this tab has stored scenarios, also an empty set. Blocked storage counts as true. */
+export function hasStoredScenarios(): boolean {
+  try {
+    return sessionStorage.getItem(STORAGE_KEY) !== null;
+  } catch {
+    return true;
+  }
 }
 
 /** The open scenario of the selected server URL, one entry for each URL. */

@@ -1,8 +1,18 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SIGN_IN_SCOPE, setStoredSignInFields } from "@/lib/sign-in";
-import { OpenPatientPicker, ScenarioChooser } from "./scenario-chooser";
+import {
+  OpenPatientPicker,
+  OpenProviderStart,
+  ScenarioChooser,
+} from "./scenario-chooser";
 import { SignInGate } from "./sign-in-gate";
 
 const navigate = vi.hoisted(() => vi.fn());
@@ -190,7 +200,7 @@ describe("ScenarioChooser", () => {
     ]) {
       expect(screen.getByRole("heading", { name })).toBeInTheDocument();
     }
-    expect(screen.getAllByText("Not built.")).toHaveLength(2);
+    expect(screen.getAllByText("Not built.")).toHaveLength(1);
     // The one Sign in button
     expect(screen.getAllByRole("button")).toHaveLength(1);
     expect(screen.getAllByRole("combobox")).toHaveLength(1);
@@ -260,7 +270,7 @@ describe("ScenarioChooser", () => {
 
   it("shows a plain child and the three scenarios with no patient select", () => {
     render(
-      <ScenarioChooser>
+      <ScenarioChooser provider={<p>Provider content</p>}>
         <p>Plain sign-in</p>
       </ScenarioChooser>,
     );
@@ -326,5 +336,26 @@ describe("ScenarioChooser", () => {
     renderOpenPicker();
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
+  });
+
+  it("starts the Provider Access scenario on an open server", () => {
+    render(
+      <ScenarioChooser provider={<OpenProviderStart />}>
+        <p>Patient picker</p>
+      </ScenarioChooser>,
+    );
+    const card = screen
+      .getByRole("heading", { name: "Provider Access" })
+      .closest('[data-slot="card"]') as HTMLElement;
+    expect(within(card).queryByText("Not built.")).toBeNull();
+
+    fireEvent.click(within(card).getByRole("button", { name: "Start" }));
+
+    expect(
+      JSON.parse(sessionStorage.getItem("fhir-open-scenario") ?? ""),
+    ).toEqual({
+      [`${window.location.origin}/fhir`]: { scenario: "provider" },
+    });
+    expect(navigate).toHaveBeenCalledWith({ to: "/provider" });
   });
 });

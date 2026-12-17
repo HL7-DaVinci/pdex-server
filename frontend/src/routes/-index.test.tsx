@@ -59,6 +59,20 @@ describe("start route", () => {
     expect(await screen.findByText("Navigate to /patient")).toBeInTheDocument();
   });
 
+  it("goes to the provider pages with a provider scenario", async () => {
+    localStorage.setItem("fhir-proxy-server-url", otherServer);
+    sessionStorage.setItem(
+      "fhir-open-scenario",
+      JSON.stringify({ [otherServer]: { scenario: "provider" } }),
+    );
+    status = { offered: true, signedIn: false };
+    renderStartPage();
+
+    expect(
+      await screen.findByText("Navigate to /provider"),
+    ).toBeInTheDocument();
+  });
+
   it("shows the patient list when signed in with no patient", async () => {
     status = { offered: true, signedIn: true };
     renderStartPage();

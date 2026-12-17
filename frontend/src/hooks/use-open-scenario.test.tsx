@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
-import { useOpenScenario } from "./use-open-scenario";
+import { hasStoredScenarios, useOpenScenario } from "./use-open-scenario";
 
 const STORAGE_KEY = "fhir-open-scenario";
 const otherServer = "https://other.example.org/fhir";
@@ -65,6 +65,49 @@ describe("useOpenScenario", () => {
     const fresh = renderHook(() => useOpenScenario());
 
     expect(fresh.result.current.openScenario).toBeUndefined();
+  });
+
+  it("reads the provider form that it set", () => {
+    const { result } = renderHook(() => useOpenScenario());
+
+    act(() => result.current.setOpenScenario({ scenario: "provider" }));
+
+    expect(result.current.openScenario).toEqual({ scenario: "provider" });
+  });
+
+  it("reads undefined for an entry of an unknown form", () => {
+    const { result } = renderHook(() => useOpenScenario());
+    act(() => result.current.setOpenScenario(choice));
+    const [serverUrl] = Object.keys(
+      JSON.parse(sessionStorage.getItem(STORAGE_KEY) ?? "{}"),
+    );
+    sessionStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ [serverUrl]: { scenario: "payer" } }),
+    );
+
+    const fresh = renderHook(() => useOpenScenario());
+
+    expect(fresh.result.current.openScenario).toBeUndefined();
+  });
+
+  it("reports no stored scenarios with no key", () => {
+    expect(hasStoredScenarios()).toBe(false);
+  });
+
+  it("reports stored scenarios for an empty set", () => {
+    sessionStorage.setItem(STORAGE_KEY, "{}");
+
+    expect(hasStoredScenarios()).toBe(true);
+  });
+
+  it("reports stored scenarios for an entry", () => {
+    sessionStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ [otherServer]: { scenario: "provider" } }),
+    );
+
+    expect(hasStoredScenarios()).toBe(true);
   });
 
   it("gives one change to two mounted hooks", () => {

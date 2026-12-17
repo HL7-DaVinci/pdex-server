@@ -19,7 +19,7 @@ import {
   useRequiresAuthorization,
 } from "@/hooks/use-clinical-api";
 import { useFhirServer } from "@/hooks/use-fhir-server";
-import { useOpenScenario } from "@/hooks/use-open-scenario";
+import { type OpenScenario, useOpenScenario } from "@/hooks/use-open-scenario";
 import { getStoredSignInFields, type SignInStatus } from "@/lib/sign-in";
 
 interface SignInGateProps {
@@ -189,7 +189,21 @@ export function SignInGate({ children, onOpenSettings }: SignInGateProps) {
       <p className="text-sm text-muted-foreground">
         This FHIR server requires authorization.
       </p>
-      <ScenarioChooser>
+      <ScenarioChooser
+        provider={
+          <>
+            <p className="text-sm">
+              The B2B sign-in is not built. This scenario starts only on a
+              server that needs no sign-in.
+            </p>
+            <p className="text-sm">
+              For the server of this app, add its bypass header (
+              <code>app.auth.bypass-header</code>, default{" "}
+              <code>X-Bypass-Auth</code>) as a custom header in the settings.
+            </p>
+          </>
+        }
+      >
         {picker ? (
           <PatientPicker server={server} status={status} udapScope={udapScope}>
             {signIn}
@@ -216,6 +230,15 @@ function offeredClient(status: SignInStatus) {
   return offered ? status.client : undefined;
 }
 
+const SCENARIO_NAMES: Record<OpenScenario["scenario"], string> = {
+  patient: "Patient Access",
+  provider: "Provider Access",
+};
+
+function ScenarioBadge({ scenario }: { scenario: OpenScenario["scenario"] }) {
+  return <Badge variant="outline">{SCENARIO_NAMES[scenario]}</Badge>;
+}
+
 /**
  * Shows who is signed in at the selected server, with a Sign out button. On a
  * server that needs no sign-in, shows the open scenario with a Leave scenario
@@ -235,10 +258,12 @@ export function SignedInUser() {
   if (!status?.signedIn && required === false && openScenario) {
     return (
       <div className="flex items-center gap-2">
-        <Badge variant="outline">Patient Access</Badge>
-        <span className="font-mono text-xs text-muted-foreground">
-          {`Patient/${openScenario.memberId}`}
-        </span>
+        <ScenarioBadge scenario={openScenario.scenario} />
+        {openScenario.scenario === "patient" && (
+          <span className="font-mono text-xs text-muted-foreground">
+            {`Patient/${openScenario.memberId}`}
+          </span>
+        )}
         <Button
           variant="outline"
           size="sm"
@@ -257,7 +282,7 @@ export function SignedInUser() {
   }
   return (
     <div className="flex items-center gap-2">
-      {status.patient && <Badge variant="outline">Patient Access</Badge>}
+      {status.patient && <ScenarioBadge scenario="patient" />}
       <span
         className="max-w-64 truncate text-xs text-muted-foreground"
         title={status.fhirUser}

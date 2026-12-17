@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 
 interface Column<T> {
   header: string;
+  hideHeader?: boolean;
   accessor: (row: T) => ReactNode;
   className?: string;
 }
@@ -35,7 +36,11 @@ export function ClinicalTable<T>({
                 key={col.header}
                 className="h-9 px-3 text-left text-xs font-medium text-muted-foreground"
               >
-                {col.header}
+                {col.hideHeader ? (
+                  <span className="sr-only">{col.header}</span>
+                ) : (
+                  col.header
+                )}
               </th>
             ))}
           </tr>

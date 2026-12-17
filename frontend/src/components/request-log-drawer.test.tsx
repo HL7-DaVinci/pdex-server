@@ -87,7 +87,7 @@ describe("RequestLogDrawer", () => {
     expect(within(patient).getByText("200")).toBeInTheDocument();
     expect(within(patient).getByText("Patient?name=x y")).toBeInTheDocument();
     expect(
-      within(patient).getByText("searchset · total 1 · 1 entry"),
+      within(patient).getByText("searchset, total 1, 1 entry"),
     ).toBeInTheDocument();
     expect(within(patient).getByText("142 ms")).toBeInTheDocument();
   });

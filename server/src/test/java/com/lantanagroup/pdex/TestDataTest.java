@@ -15,6 +15,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.hl7.fhir.instance.model.api.IBaseResource;
+import org.hl7.fhir.r4.model.Consent;
 import org.hl7.fhir.r4.model.ExplanationOfBenefit;
 import org.hl7.fhir.r4.model.Provenance;
 import org.hl7.fhir.r4.model.Reference;
@@ -98,8 +99,9 @@ class TestDataTest {
   }
 
   @Test
-  void theOnlyPatientIsTheMember() {
-    assertEquals(List.of(MEMBER), filesOfType("Patient").stream().map(DataFile::reference).toList());
+  void thePatientsAreTheThreeMembers() {
+    assertEquals(Set.of(MEMBER, "Patient/member-2", "Patient/member-3"),
+        filesOfType("Patient").stream().map(DataFile::reference).collect(Collectors.toSet()));
   }
 
   @Test
@@ -147,8 +149,12 @@ class TestDataTest {
   }
 
   @Test
-  void hasNoConsent() {
-    assertTrue(filesOfType("Consent").isEmpty());
+  void theOnlyConsentIsTheOptOutOfMember2() {
+    List<DataFile> consents = filesOfType("Consent");
+    assertEquals(List.of("Consent-provider-optout-member-2.json"), consents.stream().map(DataFile::name).toList());
+    Consent consent = (Consent) consents.get(0).resource();
+    assertEquals("Patient/member-2", consent.getPatient().getReference());
+    assertEquals(Consent.ConsentProvisionType.DENY, consent.getProvision().getType());
   }
 
   private static Stream<String> provenanceTargets() {

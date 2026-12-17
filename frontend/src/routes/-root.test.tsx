@@ -99,4 +99,19 @@ describe("root navigation", () => {
     expect(await screen.findByText("Patient record")).toBeInTheDocument();
     expect(screen.getByText("Leave scenario")).toBeInTheDocument();
   });
+
+  it("shows the provider items for a provider scenario of the server", async () => {
+    localStorage.setItem("fhir-proxy-server-url", otherServer);
+    sessionStorage.setItem(
+      "fhir-open-scenario",
+      JSON.stringify({ [otherServer]: { scenario: "provider" } }),
+    );
+    status = { offered: true, signedIn: false };
+    renderRoot();
+
+    expect(await screen.findByText("Match")).toBeInTheDocument();
+    expect(screen.getByText("Groups")).toBeInTheDocument();
+    expect(screen.getByText("Provider Access")).toBeInTheDocument();
+    expect(screen.queryByText("Patient record")).toBeNull();
+  });
 });

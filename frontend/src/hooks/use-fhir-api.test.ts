@@ -6,6 +6,7 @@ import { requestLog } from "@/lib/request-log";
 import {
   type FhirError,
   fhirFetch,
+  fhirRequest,
   fhirRequestHeaders,
   retryOnceUnlessClientError,
   useCapabilityStatement,
@@ -210,6 +211,19 @@ describe("fhirFetch error fields", () => {
       url,
       method: "PUT",
     });
+  });
+
+  it("keeps the Retry-After header of an error answer", async () => {
+    fetchMock.mockResolvedValue(
+      new Response("{}", { status: 429, headers: { "Retry-After": "120" } }),
+    );
+    await expect(fhirFetch(url)).rejects.toMatchObject({ retryAfter: "120" });
+  });
+
+  it("has no retryAfter for an error answer without the header", async () => {
+    fetchMock.mockResolvedValue(new Response("{}", { status: 429 }));
+    const error = (await fhirFetch(url).catch((e) => e)) as FhirError;
+    expect(error.retryAfter).toBeUndefined();
   });
 
   it("sets url and method, and no status, on a lost connection", async () => {
@@ -461,5 +475,81 @@ describe("fhirFetch in proxy mode", () => {
       status: 403,
       message: expect.stringMatching(/^FHIR request failed: 403/),
     });
+  });
+});
+
+describe("fhirRequest", () => {
+  const url = "http://localhost:8080/fhir/$davinci-data-export";
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    localStorage.clear();
+    requestLog.clear();
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("returns status, headers and text for a 202 with an empty body, and logs it", async () => {
+    fetchMock.mockResolvedValue(
+      new Response(null, {
+        status: 202,
+        headers: { "Content-Location": "http://localhost:8080/status/1" },
+      }),
+    );
+
+    const result = await fhirRequest(url, { method: "POST", body: "{}" });
+
+    expect(result.status).toBe(202);
+    expect(result.headers.get("Content-Location")).toBe(
+      "http://localhost:8080/status/1",
+    );
+    expect(result.text).toBe("");
+    const entries = requestLog.getSnapshot();
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      method: "POST",
+      url,
+      status: 202,
+      responseBody: null,
+      error: false,
+    });
+  });
+
+  it("does not throw on a DELETE with an empty answer body", async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 202 }));
+
+    const result = await fhirRequest(url, { method: "DELETE" });
+
+    expect(result).toMatchObject({ status: 202, text: "" });
+    expect(requestLog.getSnapshot()[0]).toMatchObject({
+      method: "DELETE",
+      status: 202,
+    });
+  });
+
+  it("returns an ndjson body as text and logs it as text", async () => {
+    const ndjson =
+      '{"resourceType":"Patient","id":"1"}\n{"resourceType":"Patient","id":"2"}\n';
+    fetchMock.mockResolvedValue(new Response(ndjson, { status: 200 }));
+
+    const result = await fhirRequest(url);
+
+    expect(result.text).toBe(ndjson);
+    expect(requestLog.getSnapshot()[0].responseBody).toBe(ndjson);
+  });
+
+  it("throws a FhirError for an answer that is not ok", async () => {
+    fetchMock.mockResolvedValue(new Response("{}", { status: 500 }));
+
+    await expect(fhirRequest(url)).rejects.toMatchObject({
+      status: 500,
+      url,
+      method: "GET",
+    });
+    expect(requestLog.getSnapshot()).toHaveLength(1);
   });
 });
