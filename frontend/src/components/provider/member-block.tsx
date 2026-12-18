@@ -373,6 +373,10 @@ function ServerPrefill({
   };
 
   const browse = () => {
+    if (browsing) {
+      setBrowsing(false);
+      return;
+    }
     latestFill.current++;
     setPatient(undefined);
     setParams(undefined);
@@ -441,7 +445,12 @@ function ServerPrefill({
           <span className="text-xs text-muted-foreground">
             Or pick from a list:
           </span>
-          <Button variant="outline" size="sm" onClick={browse}>
+          <Button
+            variant="outline"
+            size="sm"
+            aria-expanded={browsing}
+            onClick={browse}
+          >
             List all Coverages
           </Button>
         </div>

@@ -138,7 +138,9 @@ class TestDataTest {
 
   @Test
   void hasThreePriorAuthorizations() {
-    List<DataFile> priorAuths = filesOfType("ExplanationOfBenefit");
+    List<DataFile> priorAuths = filesOfType("ExplanationOfBenefit").stream()
+        .filter(file -> ((ExplanationOfBenefit) file.resource()).getUse() == ExplanationOfBenefit.Use.PREAUTHORIZATION)
+        .toList();
     assertEquals(Set.of("priorauth-approved", "priorauth-denied", "priorauth-pending"),
         priorAuths.stream().map(DataFile::id).collect(Collectors.toSet()));
     for (DataFile file : priorAuths) {

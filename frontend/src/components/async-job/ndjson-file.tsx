@@ -1,4 +1,4 @@
-import { skipToken, useQuery } from "@tanstack/react-query";
+import { queryOptions, skipToken, useQuery } from "@tanstack/react-query";
 import type { FhirResource } from "fhir/r4";
 import { ClinicalTable } from "@/components/clinical-table";
 import { JsonButton } from "@/components/member/fhir-details";
@@ -8,9 +8,9 @@ import { parseNdjson } from "@/lib/async-job";
 
 const NO_RESOURCE_TYPE = "(no resourceType)";
 
-/** The lines of an ndjson file of an async job, read once for all views. With no `url` nothing is read. */
-export function useNdjsonFile(url: string | undefined) {
-  return useQuery({
+/** The query of an ndjson file of an async job. With no `url` nothing is read. */
+export const ndjsonFileOptions = (url: string | undefined) =>
+  queryOptions({
     queryKey: ["fhir", "async-job-file", url],
     queryFn:
       url === undefined
@@ -24,7 +24,10 @@ export function useNdjsonFile(url: string | undefined) {
           },
     meta: { handledErrors: "all" },
   });
-}
+
+/** The lines of an ndjson file of an async job, read once for all views. With no `url` nothing is read. */
+export const useNdjsonFile = (url: string | undefined) =>
+  useQuery(ndjsonFileOptions(url));
 
 /** One row for each line of an ndjson file of an async job. */
 export function NdjsonFile({ url }: { url: string }) {

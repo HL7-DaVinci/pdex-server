@@ -1,13 +1,67 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { toast } from "sonner";
 import { ClinicalTable } from "@/components/clinical-table";
 import { CodeView } from "@/components/code-view";
 import { QueryError } from "@/components/query-error";
 import { Button } from "@/components/ui/button";
 import type { Manifest, ManifestFile } from "@/lib/async-job";
-import { NdjsonFile, useNdjsonFile } from "./ndjson-file";
+import { NdjsonFile, ndjsonFileOptions, useNdjsonFile } from "./ndjson-file";
 
 type ManifestRow = ManifestFile & { list: "output" | "error" };
 type OpenView = { kind: "rows" | "raw-file" | "raw-manifest"; url: string };
+
+function ndjsonFileName(type: string, url: string): string {
+  const lastSegment = new URL(url, window.location.origin).pathname
+    .split("/")
+    .filter(Boolean)
+    .pop();
+  const base = (lastSegment ?? "file").replace(/\.ndjson$/i, "");
+  return `${type}-${base}.ndjson`.replace(/[^A-Za-z0-9._-]/g, "_");
+}
+
+/** Saves the file of a row. The read is shared with the Open and Raw views. */
+function DownloadButton({ row }: { row: ManifestRow }) {
+  const queryClient = useQueryClient();
+  const download = useMutation({
+    mutationFn: async () => {
+      const { text } = await queryClient.fetchQuery({
+        ...ndjsonFileOptions(row.url),
+        staleTime: Infinity,
+      });
+      const objectUrl = URL.createObjectURL(
+        new Blob([text], { type: "application/fhir+ndjson" }),
+      );
+      const anchor = document.createElement("a");
+      anchor.href = objectUrl;
+      anchor.download = ndjsonFileName(row.type, row.url);
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
+    },
+    // The common report skips a 401, but this action needs its own answer
+    onError: (error) => {
+      if (error.status !== 401) return;
+      const title = `GET ${row.url} failed (401)`;
+      toast.error(title, {
+        description: error.message,
+        id: title,
+        duration: 10000,
+      });
+    },
+  });
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      className="h-6 px-2 text-xs"
+      aria-label={`Download ${row.url}`}
+      disabled={download.isPending}
+      onClick={() => download.mutate()}
+    >
+      Download
+    </Button>
+  );
+}
 
 /** The `output` and `error` files of a job manifest, with the one view that is open. */
 export function ManifestTable({
@@ -81,6 +135,7 @@ export function ManifestTable({
                   >
                     Raw
                   </Button>
+                  <DownloadButton row={row} />
                 </span>
               ),
             },

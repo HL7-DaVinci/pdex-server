@@ -344,6 +344,21 @@ describe("MemberBlockEditor", () => {
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
+    it("shows and hides the list with each click", async () => {
+      answerBrowse([browseCoverage("cov-a"), okafor]);
+      renderEditor();
+      const button = screen.getByRole("button", { name: "List all Coverages" });
+      clickBrowse();
+      await screen.findByText("cov-a");
+      expect(button).toHaveAttribute("aria-expanded", "true");
+      clickBrowse();
+      expect(screen.queryByText("cov-a")).not.toBeInTheDocument();
+      expect(button).toHaveAttribute("aria-expanded", "false");
+      clickBrowse();
+      await screen.findByText("cov-a");
+      expect(button).toHaveAttribute("aria-expanded", "true");
+    });
+
     it("asks for Coverage with the beneficiary included", async () => {
       answerBrowse([browseCoverage("cov-a"), okafor]);
       renderEditor();

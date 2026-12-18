@@ -53,18 +53,10 @@ function GroupsTable({ cards }: { cards: GroupCardData[] }) {
           header: "Bucket",
           accessor: (card) => {
             const bucket = bucketOf(card);
-            const memberCount = card.group.member?.length ?? 0;
             return (
-              <>
-                <span className="font-medium">
-                  {card.label ?? (bucket === "unknown" ? "Other" : bucket)}
-                </span>
-                {bucket === "matched" && memberCount === 0 && (
-                  <p className="text-xs text-destructive">
-                    Group.member is 1..* in the profile
-                  </p>
-                )}
-              </>
+              <span className="font-medium">
+                {card.label ?? (bucket === "unknown" ? "Other" : bucket)}
+              </span>
             );
           },
         },

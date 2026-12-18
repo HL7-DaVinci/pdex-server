@@ -82,7 +82,7 @@ public class ProviderMemberMatchStep implements IFirstJobStepWorker<ProviderMemb
     Reference payer = null;
     if (payerOrganization != null) {
       try {
-        evaluator = new ProviderMemberEvaluator(daoRegistry, payerOrganization);
+        evaluator = new ProviderMemberEvaluator(daoRegistry, payerOrganization, jobParameters.getServerBase());
       } catch (RuntimeException e) {
         throw failure("Payer " + payerOrganization, e);
       }

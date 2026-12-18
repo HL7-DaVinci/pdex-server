@@ -60,7 +60,8 @@ public class ProviderMemberMatchProvider {
       ServletRequestDetails theRequestDetails) {
 
     validateMemberBundles(memberBundles);
-    String payerOrganization = payerOfRequest(memberBundles);
+    String serverBase = StringUtils.removeEnd(theRequestDetails.getServerBaseForRequest(), "/");
+    String payerOrganization = payerOfRequest(memberBundles, serverBase);
 
     Parameters request = new Parameters();
     memberBundles.forEach(request::addParameter);
@@ -70,6 +71,7 @@ public class ProviderMemberMatchProvider {
     jobParameters.setOriginalRequestUrl(theRequestDetails.getCompleteUrl());
     jobParameters.setRequestDate(new Date());
     jobParameters.setPayerOrganization(payerOrganization);
+    jobParameters.setServerBase(serverBase);
 
     JobInstanceStartRequest startRequest = new JobInstanceStartRequest();
     startRequest.setJobDefinitionId(ProviderMemberMatchCtx.PROVIDER_MEMBER_MATCH);
@@ -78,7 +80,6 @@ public class ProviderMemberMatchProvider {
     logger.info("Started provider member match job {} for {} member bundle(s)",
         response.getInstanceId(), memberBundles.size());
 
-    String serverBase = StringUtils.removeEnd(theRequestDetails.getServerBaseForRequest(), "/");
     String pollLocation = UrlUtil.sanitizeHeaderValue(serverBase + "/" + OPERATION_PROVIDER_MEMBER_MATCH_POLL_STATUS
         + "?" + JpaConstants.PARAM_EXPORT_POLL_STATUS_JOB_ID + "=" + response.getInstanceId());
     HttpServletResponse servletResponse = theRequestDetails.getServletResponse();
@@ -117,12 +118,12 @@ public class ProviderMemberMatchProvider {
    * The relative reference of the payer Organization that the first member, in request order, names in
    * CoverageToMatch.payor. Null when no member names a payer Organization of this server.
    */
-  private String payerOfRequest(List<ParametersParameterComponent> memberBundles) {
+  private String payerOfRequest(List<ParametersParameterComponent> memberBundles, String serverBase) {
     for (ParametersParameterComponent memberBundle : memberBundles) {
       Coverage coverage = (Coverage) memberBundle.getPart().stream()
           .filter(p -> "CoverageToMatch".equals(p.getName()))
           .findFirst().orElseThrow().getResource();
-      Organization payer = payerResolver.resolve(coverage.hasPayor() ? coverage.getPayorFirstRep() : null);
+      Organization payer = payerResolver.resolve(coverage.hasPayor() ? coverage.getPayorFirstRep() : null, serverBase);
       if (payer != null) {
         return "Organization/" + payer.getIdElement().getIdPart();
       }

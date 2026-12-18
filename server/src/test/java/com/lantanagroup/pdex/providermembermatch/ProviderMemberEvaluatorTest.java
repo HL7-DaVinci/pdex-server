@@ -41,12 +41,14 @@ class ProviderMemberEvaluatorTest {
 
   private static final String NPI_SYSTEM = "http://hl7.org/fhir/sid/us-npi";
   private static final String NPI = "1234567893";
+  private static final String BASE = "http://a.example/fhir";
   private static final String ATTRIBUTION_SYSTEM = "http://hl7.org/fhir/us/davinci-pdex/CodeSystem/PdexMemberAttributionCS";
 
   private final DaoRegistry daoRegistry = mock(DaoRegistry.class);
   private final IFhirResourceDao<Coverage> coverageDao = dao();
   private final IFhirResourceDao<Practitioner> practitionerDao = dao();
   private final Group list = new Group();
+  private final Coverage stored = new Coverage();
 
   @BeforeEach
   void setUp() {
@@ -56,7 +58,6 @@ class ProviderMemberEvaluatorTest {
     IFhirResourceDao<Organization> organizationDao = dao();
     when(organizationDao.read(any(IIdType.class), any(RequestDetails.class))).thenReturn(payer);
 
-    Coverage stored = new Coverage();
     stored.setStatus(Coverage.CoverageStatus.ACTIVE);
     stored.addPayor(new Reference("Organization/payer-a"));
     stored.setBeneficiary(new Reference("Patient/p1"));
@@ -143,14 +144,30 @@ class ProviderMemberEvaluatorTest {
     verify(daoRegistry, never()).getResourceDao("Unknown");
   }
 
+  @Test
+  void fullUrlsOfThisServerNameThePayer() {
+    Practitioner practitioner = new Practitioner();
+    practitioner.addIdentifier().setSystem(NPI_SYSTEM).setValue(NPI);
+    when(practitionerDao.read(any(IIdType.class), any(RequestDetails.class))).thenReturn(practitioner);
+    stored.getPayor().clear();
+    stored.addPayor(new Reference(BASE + "/Organization/payer-a"));
+    list.setManagingEntity(new Reference(BASE + "/Organization/payer-a"));
+
+    assertEquals(Bucket.MATCHED, evaluate(BASE + "/Organization/payer-a").bucket());
+  }
+
   private ProviderMemberEvaluator.Outcome evaluate() {
+    return evaluate("Organization/payer-a");
+  }
+
+  private ProviderMemberEvaluator.Outcome evaluate(String payor) {
     Coverage submitted = new Coverage();
     submitted.setSubscriberId("M1");
-    submitted.addPayor(new Reference("Organization/payer-a"));
+    submitted.addPayor(new Reference(payor));
     Consent attestation = new Consent();
     attestation.setStatus(Consent.ConsentState.ACTIVE);
     attestation.addPerformer().getIdentifier().setSystem(NPI_SYSTEM).setValue(NPI);
-    return new ProviderMemberEvaluator(daoRegistry, "Organization/payer-a").evaluate(member(), submitted, attestation);
+    return new ProviderMemberEvaluator(daoRegistry, "Organization/payer-a", BASE).evaluate(member(), submitted, attestation);
   }
 
   private static Patient member() {

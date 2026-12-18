@@ -1,6 +1,7 @@
 package com.lantanagroup.pdex.common;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.regex.Pattern;
 
 import org.hl7.fhir.r4.model.IdType;
@@ -21,6 +22,7 @@ public class PayerResolver {
   private static final String ORGANIZATION_TYPE_SYSTEM = "http://terminology.hl7.org/CodeSystem/organization-type";
   private static final int SEARCH_LIMIT = 10;
   private static final Pattern ORGANIZATION_REFERENCE = Pattern.compile("^Organization/[^/:#?]+(/_history/[^/]+)?$");
+  private static final Pattern RELATIVE_REFERENCE = Pattern.compile("^[A-Za-z]+/[^/:#?]+(/_history/[^/]+)?$");
 
   private final DaoRegistry daoRegistry;
 
@@ -28,13 +30,16 @@ public class PayerResolver {
     this.daoRegistry = daoRegistry;
   }
 
-  /** The payer Organization that the reference names, or null. */
-  public Organization resolve(Reference payor) {
+  /**
+   * The payer Organization that the reference names, or null. A full URL names it only when it starts with serverBase,
+   * the base of this server.
+   */
+  public Organization resolve(Reference payor, String serverBase) {
     if (payor == null || payor.isEmpty()) {
       return null;
     }
     if (payor.hasReference()) {
-      return payerOrNull(readOrNull(payor.getReference()));
+      return payerOrNull(readOrNull(ServerReference.local(payor.getReference(), serverBase)));
     }
     if (!payor.hasIdentifier()) {
       return null;
@@ -55,6 +60,37 @@ public class PayerResolver {
     }
     List<Organization> payers = found.stream().filter(PayerResolver::isPayerType).toList();
     return payers.size() == 1 ? payers.get(0) : null;
+  }
+
+  /**
+   * True when the reference names the payer: by its relative reference, by a full URL that starts with serverBase, the
+   * base of this server, or by one of its identifiers.
+   */
+  public static boolean namesPayer(Reference reference, Organization payer, String serverBase) {
+    String payerOrganization = "Organization/" + payer.getIdElement().getIdPart();
+    String text = ServerReference.local(reference.getReference(), serverBase);
+    if (text != null && !text.isEmpty()) {
+      if (text.equals(payerOrganization)) {
+        return true;
+      }
+      if (RELATIVE_REFERENCE.matcher(text).matches()
+          && Objects.equals(referenceParts(text), referenceParts(payerOrganization))) {
+        return true;
+      }
+    }
+    Identifier identifier = reference.getIdentifier();
+    return identifier != null && identifier.hasValue() && payer.getIdentifier().stream()
+        .anyMatch(e -> Objects.equals(e.getSystem(), identifier.getSystem())
+            && Objects.equals(e.getValue(), identifier.getValue()));
+  }
+
+  /** Type and id of a reference, or null. The history part is cut off. */
+  private static List<String> referenceParts(String reference) {
+    String[] segments = reference.split("/_history/")[0].split("/");
+    if (segments.length < 2 || segments[segments.length - 1].isEmpty() || segments[segments.length - 2].isEmpty()) {
+      return null;
+    }
+    return List.of(segments[segments.length - 2], segments[segments.length - 1]);
   }
 
   private Organization readOrNull(String reference) {

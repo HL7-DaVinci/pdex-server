@@ -38,7 +38,7 @@ export function CodeView({
     <section aria-label={label} className="overflow-hidden rounded-md border">
       <ErrorBoundary
         fallback={
-          <pre className="max-h-[28rem] overflow-auto p-3 font-mono text-xs">
+          <pre className="max-h-112 overflow-auto p-3 font-mono text-xs">
             {value}
           </pre>
         }

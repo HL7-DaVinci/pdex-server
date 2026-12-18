@@ -1,15 +1,8 @@
 package com.lantanagroup.pdex.providermembermatch;
 
-import java.time.DateTimeException;
-import java.time.LocalDate;
-import java.time.OffsetDateTime;
-import java.time.Year;
-import java.time.YearMonth;
-import java.time.ZoneOffset;
-import java.util.Comparator;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -34,11 +27,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.lantanagroup.pdex.common.PayerResolver;
+import com.lantanagroup.pdex.common.ProviderAccessOptOut;
 
 import ca.uhn.fhir.jpa.api.dao.DaoRegistry;
 import ca.uhn.fhir.jpa.searchparam.SearchParameterMap;
 import ca.uhn.fhir.rest.api.server.SystemRequestDetails;
-import ca.uhn.fhir.rest.param.ReferenceParam;
 import ca.uhn.fhir.rest.param.TokenOrListParam;
 import ca.uhn.fhir.rest.param.TokenParam;
 import ca.uhn.fhir.rest.server.exceptions.ResourceGoneException;
@@ -57,7 +50,6 @@ public class ProviderMemberEvaluator {
   }
 
   private static final String NPI_SYSTEM = "http://hl7.org/fhir/sid/us-npi";
-  private static final String PURPOSE_SYSTEM = "http://hl7.org/fhir/us/davinci-pdex/CodeSystem/pdex-consent-api-purpose";
   private static final String ATTRIBUTION_SYSTEM = "http://hl7.org/fhir/us/davinci-pdex/CodeSystem/PdexMemberAttributionCS";
   private static final String TREATMENT_RELATIONSHIP_PROFILE = "http://hl7.org/fhir/us/davinci-pdex/StructureDefinition/pdex-treatment-relationship";
   private static final int SEARCH_LIMIT = 1000;
@@ -69,14 +61,18 @@ public class ProviderMemberEvaluator {
   private final String payerOrganization;
   private final Organization payer;
   private final PayerResolver payerResolver;
+  private final ProviderAccessOptOut optOut;
+  private final String serverBase;
 
-  public ProviderMemberEvaluator(DaoRegistry daoRegistry, String payerOrganization) {
+  public ProviderMemberEvaluator(DaoRegistry daoRegistry, String payerOrganization, String serverBase) {
     this.daoRegistry = daoRegistry;
     this.payerOrganization = payerOrganization;
+    this.serverBase = serverBase;
     // The payer Organization is needed for identifier-only references.
     this.payer = daoRegistry.getResourceDao(Organization.class)
         .read(new IdType(payerOrganization), new SystemRequestDetails());
     this.payerResolver = new PayerResolver(daoRegistry);
+    this.optOut = new ProviderAccessOptOut(daoRegistry, payer, serverBase);
   }
 
   public Outcome evaluate(Patient memberPatient, Coverage coverageToMatch, Consent attestation) {
@@ -87,7 +83,7 @@ public class ProviderMemberEvaluator {
     String patientId = storedPatient.getIdElement().toUnqualifiedVersionless().getValue();
     String memberId = memberIdOf(coverageToMatch);
 
-    if (isOptedOut(patientId)) {
+    if (optOut.isOptedOut(patientId, new Date())) {
       logger.info("Provider member match: member id {} is consent constrained: opt-out for the payer", memberId);
       return new Outcome(Bucket.CONSENT_CONSTRAINED, patientId);
     }
@@ -97,22 +93,6 @@ public class ProviderMemberEvaluator {
       return Outcome.notMatched();
     }
     return new Outcome(Bucket.MATCHED, patientId);
-  }
-
-
-  private boolean isOptedOut(String patientId) {
-    Comparator<Consent> newestFirst = Comparator
-        .comparingLong((Consent c) -> instant(c.getProvision().getPeriod().getStartElement().getValueAsString()))
-        .thenComparingLong(c -> c.getMeta().hasLastUpdated() ? c.getMeta().getLastUpdated().getTime() : Long.MIN_VALUE)
-        .reversed()
-        .thenComparingInt(c -> c.getProvision().getType() == ConsentProvisionType.DENY ? 0 : 1);
-    SearchParameterMap map = new SearchParameterMap().add("patient", new ReferenceParam(patientId));
-    List<Consent> history = searchAll(Consent.class, map).stream()
-        .filter(ProviderMemberEvaluator::isProviderAccessConsent)
-        .filter(c -> c.getOrganization().stream().anyMatch(o -> namesPayer(o)))
-        .sorted(newestFirst)
-        .toList();
-    return !history.isEmpty() && history.get(0).getProvision().getType() == ConsentProvisionType.DENY;
   }
 
   /** A search that reaches the limit could have dropped a result, so it stops the match. */
@@ -125,59 +105,6 @@ public class ProviderMemberEvaluator {
       throw new IllegalStateException("The " + type.getSimpleName() + " search reached the limit of " + SEARCH_LIMIT);
     }
     return found;
-  }
-
-  private static boolean isProviderAccessConsent(Consent consent) {
-    return consent.getStatus() == ConsentState.ACTIVE && consent.getCategory().stream()
-        .anyMatch(c -> c.getCoding().stream()
-            .anyMatch(k -> PURPOSE_SYSTEM.equals(k.getSystem()) && "provider-access".equals(k.getCode())));
-  }
-
-  private boolean namesPayer(Reference reference) {
-    String text = reference.getReference();
-    if (text != null && !text.isEmpty()) {
-      if (text.equals(payerOrganization)) {
-        return true;
-      }
-      if (RELATIVE_REFERENCE.matcher(text).matches() && RELATIVE_REFERENCE.matcher(payerOrganization).matches()
-          && Objects.equals(referenceParts(text), referenceParts(payerOrganization))) {
-        return true;
-      }
-    }
-    Identifier identifier = reference.getIdentifier();
-    return identifier != null && identifier.hasValue() && payer.getIdentifier().stream()
-        .anyMatch(e -> Objects.equals(e.getSystem(), identifier.getSystem())
-            && Objects.equals(e.getValue(), identifier.getValue()));
-  }
-
-  /** Type and id of a reference, or null. The history part is cut off. */
-  private static List<String> referenceParts(String reference) {
-    String[] segments = reference.split("/_history/")[0].split("/");
-    if (segments.length < 2 || segments[segments.length - 1].isEmpty() || segments[segments.length - 2].isEmpty()) {
-      return null;
-    }
-    return List.of(segments[segments.length - 2], segments[segments.length - 1]);
-  }
-
-  /** Epoch milliseconds like JavaScript Date.parse in UTC, or the smallest value for any other form. */
-  private static long instant(String value) {
-    if (value == null) {
-      return Long.MIN_VALUE;
-    }
-    try {
-      if (value.matches("\\d{4}")) {
-        return Year.parse(value).atDay(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli();
-      }
-      if (value.matches("\\d{4}-\\d{2}")) {
-        return YearMonth.parse(value).atDay(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli();
-      }
-      if (value.matches("\\d{4}-\\d{2}-\\d{2}")) {
-        return LocalDate.parse(value).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli();
-      }
-      return OffsetDateTime.parse(value).toInstant().toEpochMilli();
-    } catch (DateTimeException e) {
-      return Long.MIN_VALUE;
-    }
   }
 
   /** Returns the reason for NOT_MATCHED, or null when the attestation is covered by a treatment relationship list. */
@@ -214,7 +141,7 @@ public class ProviderMemberEvaluator {
     SearchParameterMap map = new SearchParameterMap().add("characteristic", new TokenParam(ATTRIBUTION_SYSTEM, "pdex-member"));
     return searchAll(Group.class, map).stream()
         .filter(g -> g.getMeta().hasProfile(TREATMENT_RELATIONSHIP_PROFILE))
-        .filter(g -> g.hasManagingEntity() && namesPayer(g.getManagingEntity()))
+        .filter(g -> g.hasManagingEntity() && PayerResolver.namesPayer(g.getManagingEntity(), payer, serverBase))
         .filter(g -> !g.hasActive() || g.getActive())
         .filter(g -> g.getCharacteristic().stream().anyMatch(c ->
             !c.getExclude()
@@ -269,7 +196,8 @@ public class ProviderMemberEvaluator {
 
   private Patient matchMember(Patient submitted, Coverage coverageToMatch) {
     String memberId = memberIdOf(coverageToMatch);
-    Organization payor = payerResolver.resolve(coverageToMatch.hasPayor() ? coverageToMatch.getPayorFirstRep() : null);
+    Organization payor = payerResolver.resolve(
+        coverageToMatch.hasPayor() ? coverageToMatch.getPayorFirstRep() : null, serverBase);
     if (payor == null || !payerOrganization.equals("Organization/" + payor.getIdElement().getIdPart())) {
       return notMatched(memberId, "the payor is not the payer of the request");
     }
@@ -289,7 +217,7 @@ public class ProviderMemberEvaluator {
     SearchParameterMap map = new SearchParameterMap().add("identifier", identifiers);
     List<Coverage> ours = searchAll(Coverage.class, map).stream()
         .filter(c -> c.getStatus() == Coverage.CoverageStatus.ACTIVE)
-        .filter(c -> c.getPayor().stream().anyMatch(p -> namesPayer(p)))
+        .filter(c -> c.getPayor().stream().anyMatch(p -> PayerResolver.namesPayer(p, payer, serverBase)))
         .toList();
     if (ours.isEmpty()) {
       return notMatched(memberId, "no active Coverage with this member id for the payer");

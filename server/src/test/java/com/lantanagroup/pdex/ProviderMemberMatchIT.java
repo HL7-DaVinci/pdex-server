@@ -447,6 +447,26 @@ class ProviderMemberMatchIT {
   }
 
   @Test
+  void newerDenyWithNoOffsetAfterPermitIsConsentConstrained() throws Exception {
+    Parameters request = seedOwnMember("nooffset", true, false);
+    putConsent("pmm-nooffset-permit", "nooffset", ConsentProvisionType.PERMIT, "2026-11-01T00:00:00Z");
+    putConsent("pmm-nooffset-deny", "nooffset", ConsentProvisionType.DENY, "2026-12-10T00:00:00");
+
+    assertEquals("Patient/pmm-nooffset-patient", groupWithProfile(groupsOf(runJob(request)), OPT_OUT_PROFILE)
+        .getMemberFirstRep().getEntity().getReference());
+  }
+
+  @Test
+  void permitThatStartsInTheFutureLeavesTheDenyInForce() throws Exception {
+    Parameters request = seedOwnMember("future", true, false);
+    putConsent("pmm-future-deny", "future", ConsentProvisionType.DENY, "2026-11-01T00:00:00Z");
+    putConsent("pmm-future-permit", "future", ConsentProvisionType.PERMIT, "2999-01-01T00:00:00Z");
+
+    assertEquals("Patient/pmm-future-patient", groupWithProfile(groupsOf(runJob(request)), OPT_OUT_PROFILE)
+        .getMemberFirstRep().getEntity().getReference());
+  }
+
+  @Test
   void listWithExcludedCharacteristicIsNonMatched() throws Exception {
     Parameters request = seedOwnMember("excluded", true, true);
 
@@ -644,6 +664,7 @@ class ProviderMemberMatchIT {
         new Reference("Organization/provider-a"),
         new Reference("Organization/no-such-organization"),
         new Reference("https://example.org/fhir/Organization/payer-a"),
+        new Reference(serverBase + "2/Organization/payer-a"),
         new Reference().setIdentifier(new Identifier().setValue("1999900016")),
         new Reference().setIdentifier(new Identifier().setSystem(NPI_SYSTEM)),
         new Reference().setIdentifier(new Identifier().setSystem(NPI_SYSTEM).setValue("0000000000")),
@@ -796,6 +817,15 @@ class ProviderMemberMatchIT {
   void payorByRelativeReferenceNamesThePayer() throws Exception {
     Parameters request = singleMember();
     setPayor(request, 0, new Reference("Organization/payer-a"));
+    Group matched = groupWithProfile(groupsOf(runJob(request)), PROVIDER_MATCH_PROFILE);
+    assertEquals(1, matched.getMember().size());
+    assertEquals("Organization/payer-a", matched.getManagingEntity().getReference());
+  }
+
+  @Test
+  void payorByFullUrlOfThisServerNamesThePayer() throws Exception {
+    Parameters request = singleMember();
+    setPayor(request, 0, new Reference(serverBase + "/Organization/payer-a"));
     Group matched = groupWithProfile(groupsOf(runJob(request)), PROVIDER_MATCH_PROFILE);
     assertEquals(1, matched.getMember().size());
     assertEquals("Organization/payer-a", matched.getManagingEntity().getReference());

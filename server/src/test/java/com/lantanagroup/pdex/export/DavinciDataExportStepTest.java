@@ -1,0 +1,183 @@
+package com.lantanagroup.pdex.export;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+
+import org.hl7.fhir.r4.model.Binary;
+import org.hl7.fhir.r4.model.Consent;
+import org.hl7.fhir.r4.model.DateTimeType;
+import org.hl7.fhir.r4.model.Group;
+import org.hl7.fhir.r4.model.IdType;
+import org.hl7.fhir.r4.model.Organization;
+import org.hl7.fhir.r4.model.Reference;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import com.lantanagroup.pdex.common.AsyncJobResults;
+import com.lantanagroup.pdex.export.DavinciDataExportJobParameters.PatientReference;
+
+import ca.uhn.fhir.batch2.api.IJobCoordinator;
+import ca.uhn.fhir.batch2.api.IJobDataSink;
+import ca.uhn.fhir.batch2.api.IJobStepExecutionServices;
+import ca.uhn.fhir.batch2.api.JobExecutionFailedException;
+import ca.uhn.fhir.batch2.api.StepExecutionDetails;
+import ca.uhn.fhir.batch2.api.VoidModel;
+import ca.uhn.fhir.batch2.model.JobInstance;
+import ca.uhn.fhir.batch2.model.WorkChunk;
+import ca.uhn.fhir.context.FhirContext;
+import ca.uhn.fhir.jpa.api.dao.DaoRegistry;
+import ca.uhn.fhir.jpa.api.dao.IFhirResourceDao;
+import ca.uhn.fhir.jpa.api.model.DaoMethodOutcome;
+import ca.uhn.fhir.jpa.searchparam.SearchParameterMap;
+import ca.uhn.fhir.rest.api.server.RequestDetails;
+import ca.uhn.fhir.rest.server.SimpleBundleProvider;
+
+class DavinciDataExportStepTest {
+
+  private final FhirContext ctx = FhirContext.forR4Cached();
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void cancelledJobStoresNoFileAndAcceptsNothing() {
+    Fixture fixture = new Fixture(true);
+    IJobDataSink<AsyncJobResults> sink = mock(IJobDataSink.class);
+
+    fixture.step.run(fixture.details, sink);
+
+    verify(fixture.binaryDao, never()).create(any(Binary.class), any(RequestDetails.class));
+    verify(sink, never()).accept(any(AsyncJobResults.class));
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void jobAcceptsOneResultWithTheErrorFileAndTheTransactionTime() {
+    Fixture fixture = new Fixture(false);
+    IJobDataSink<AsyncJobResults> sink = mock(IJobDataSink.class);
+
+    fixture.step.run(fixture.details, sink);
+
+    ArgumentCaptor<AsyncJobResults> results = ArgumentCaptor.forClass(AsyncJobResults.class);
+    verify(sink).accept(results.capture());
+    assertNotNull(results.getValue().getTransactionTime());
+    assertEquals(List.of("Binary/1"), results.getValue().getResourceTypeToBinaryIds().get("OperationOutcome"));
+    assertEquals(1, results.getValue().getResourceTypeToBinaryIds().size());
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void payerComesFromTheGroupThatTheJobReads() {
+    Fixture fixture = new Fixture(false);
+    IJobDataSink<AsyncJobResults> sink = mock(IJobDataSink.class);
+
+    fixture.step.run(fixture.details, sink);
+
+    verify(sink).accept(any(AsyncJobResults.class));
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void groupWithNoPayerAtRunTimeFailsTheJob() {
+    Fixture fixture = new Fixture(false, null);
+
+    JobExecutionFailedException e = assertThrows(JobExecutionFailedException.class,
+        () -> fixture.step.run(fixture.details, mock(IJobDataSink.class)));
+    assertTrue(e.getMessage().startsWith("Group/g1: "), e.getMessage());
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void denyThatNamesThePayerByTheFullUrlOfThisServerSuppressesTheMember() {
+    String base = "http://a.example/fhir";
+    Fixture fixture = new Fixture(false, new Reference(base + "/Organization/payer-a"));
+    fixture.details.getParameters().setServerBase(base);
+    fixture.group.addMember().setEntity(new Reference("Patient/x"));
+    Consent deny = new Consent();
+    deny.setStatus(Consent.ConsentState.ACTIVE);
+    deny.addCategory().addCoding()
+        .setSystem("http://hl7.org/fhir/us/davinci-pdex/CodeSystem/pdex-consent-api-purpose").setCode("provider-access");
+    deny.addOrganization(new Reference(base + "/Organization/payer-a"));
+    deny.getProvision().setType(Consent.ConsentProvisionType.DENY);
+    deny.getProvision().getPeriod().setStartElement(new DateTimeType("2020-01-01T00:00:00Z"));
+    IFhirResourceDao<Consent> consentDao = mock(IFhirResourceDao.class);
+    when(consentDao.search(any(SearchParameterMap.class), any(RequestDetails.class)))
+        .thenReturn(new SimpleBundleProvider(List.of(deny)));
+    doReturn(consentDao).when(fixture.daoRegistry).getResourceDao(Consent.class);
+    IJobDataSink<AsyncJobResults> sink = mock(IJobDataSink.class);
+
+    fixture.step.run(fixture.details, sink);
+
+    ArgumentCaptor<AsyncJobResults> results = ArgumentCaptor.forClass(AsyncJobResults.class);
+    verify(sink).accept(results.capture());
+    assertEquals(List.of("OperationOutcome"), List.copyOf(results.getValue().getResourceTypeToBinaryIds().keySet()));
+    ArgumentCaptor<Binary> file = ArgumentCaptor.forClass(Binary.class);
+    verify(fixture.binaryDao).create(file.capture(), any(RequestDetails.class));
+    String ndjson = new String(file.getValue().getContent(), StandardCharsets.UTF_8);
+    assertTrue(ndjson.contains("No data of Patient/x"), ndjson);
+  }
+
+  /** A Group with no member and a request that names a non-member, so the only file is the error file. */
+  private class Fixture {
+
+    final DavinciDataExportStep step = new DavinciDataExportStep();
+    final IFhirResourceDao<Binary> binaryDao;
+    final Group group = new Group();
+    final DaoRegistry daoRegistry = mock(DaoRegistry.class);
+    final StepExecutionDetails<DavinciDataExportJobParameters, VoidModel> details;
+
+    @SuppressWarnings("unchecked")
+    Fixture(boolean cancelled) {
+      this(cancelled, new Reference("Organization/payer-a"));
+    }
+
+    @SuppressWarnings("unchecked")
+    Fixture(boolean cancelled, Reference managingEntity) {
+      IFhirResourceDao<Group> groupDao = mock(IFhirResourceDao.class);
+      group.setId("Group/g1");
+      group.setManagingEntity(managingEntity);
+      when(groupDao.read(any(IdType.class), any(RequestDetails.class))).thenReturn(group);
+      IFhirResourceDao<Organization> organizationDao = mock(IFhirResourceDao.class);
+      Organization payer = new Organization();
+      payer.setId("Organization/payer-a");
+      payer.addType().addCoding().setSystem("http://terminology.hl7.org/CodeSystem/organization-type").setCode("pay");
+      when(organizationDao.read(any(IdType.class), any(RequestDetails.class))).thenReturn(payer);
+      binaryDao = mock(IFhirResourceDao.class);
+      DaoMethodOutcome created = new DaoMethodOutcome();
+      created.setId(new IdType("Binary/1/_history/1"));
+      when(binaryDao.create(any(Binary.class), any(RequestDetails.class))).thenReturn(created);
+      doReturn(groupDao).when(daoRegistry).getResourceDao(Group.class);
+      doReturn(organizationDao).when(daoRegistry).getResourceDao(Organization.class);
+      doReturn(binaryDao).when(daoRegistry).getResourceDao(Binary.class);
+      IJobCoordinator jobCoordinator = mock(IJobCoordinator.class);
+      JobInstance stored = new JobInstance();
+      stored.setCancelled(cancelled);
+      when(jobCoordinator.getInstance("job-1")).thenReturn(stored);
+
+      ReflectionTestUtils.setField(step, "fhirContext", ctx);
+      ReflectionTestUtils.setField(step, "daoRegistry", daoRegistry);
+      ReflectionTestUtils.setField(step, "jobCoordinator", jobCoordinator);
+
+      DavinciDataExportJobParameters parameters = new DavinciDataExportJobParameters();
+      parameters.setGroupId("Group/g1");
+      parameters.setResourceTypes(DavinciDataExportRequest.ALL_TYPES);
+      parameters.setTypeFilters(List.of());
+      parameters.setPatients(List.of(new PatientReference("Patient/x", "Patient/x")));
+      JobInstance instance = new JobInstance();
+      instance.setInstanceId("job-1");
+      details = new StepExecutionDetails<>(parameters, null, instance, new WorkChunk().setId("chunk-1"),
+          mock(IJobStepExecutionServices.class));
+    }
+  }
+
+}

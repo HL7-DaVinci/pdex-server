@@ -207,17 +207,6 @@ describe("MatchResult", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows the note for a matched Group with no member", async () => {
-    const group = JSON.parse(example("Group-example-provider-matched-group"));
-    delete group.member;
-    fetchMock.mockResolvedValue(new Response(JSON.stringify(group)));
-    renderResult(manifest([{ type: "Group", url: `${server}/Binary/g` }]));
-
-    expect(
-      await screen.findByText("Group.member is 1..* in the profile"),
-    ).toBeInTheDocument();
-  });
-
   it("shows a Group of an unknown profile in an Other row", async () => {
     fetchMock.mockResolvedValue(
       new Response(
@@ -261,9 +250,6 @@ describe("MatchResult", () => {
       "href",
       "/provider/groups/g-m",
     );
-    expect(
-      within(card).getByText("Group.member is 1..* in the profile"),
-    ).toBeInTheDocument();
   });
 
   it("shows no Open Group link for a Group with no id", async () => {

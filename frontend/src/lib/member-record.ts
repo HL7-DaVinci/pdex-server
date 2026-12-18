@@ -357,9 +357,46 @@ function instant(value: string | undefined): number {
   return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
 }
 
+const NO_OFFSET_TIME = /^\d{4}-\d{2}-\d{2}T[\d:.]+$/;
+
+/** Date.parse reads a time with no offset as local time. FHIR and the server read it as UTC. */
+function utcInstant(value: string | undefined): number {
+  return instant(value && NO_OFFSET_TIME.test(value) ? `${value}Z` : value);
+}
+
+/** The first instant after a period end. An end with less precision includes its whole day, month or year. NaN when unreadable. */
+function endBound(end: string): number {
+  const [, year, month, day] =
+    /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(end) ?? [];
+  if (!year) {
+    const time = utcInstant(end);
+    return time === Number.NEGATIVE_INFINITY ? Number.NaN : time + 1;
+  }
+  const bound = day
+    ? Date.UTC(+year, +month - 1, +day + 1)
+    : month
+      ? Date.UTC(+year, +month, 1)
+      : Date.UTC(+year + 1, 0, 1);
+  return bound;
+}
+
+function decidesAt(consent: Consent, now: Date): boolean {
+  const provision = consent.provision;
+  const type = provision?.type;
+  if (type !== "permit" && type !== "deny") return false;
+  const start = provision?.period?.start;
+  if (type === "permit" && !(utcInstant(start) > Number.NEGATIVE_INFINITY)) {
+    return false;
+  }
+  if (utcInstant(start) > now.getTime()) return false;
+  const end = provision?.period?.end;
+  return !end || !(endBound(end) <= now.getTime());
+}
+
 export function sharingState(
   consents: Consent[],
   plan: OrganizationTarget,
+  now: Date = new Date(),
 ): SharingState {
   const history = consents
     .filter(isProviderAccessConsent)
@@ -370,14 +407,16 @@ export function sharingState(
     )
     .sort(
       (a, b) =>
-        instant(b.provision?.period?.start) -
-          instant(a.provision?.period?.start) ||
-        instant(b.meta?.lastUpdated) - instant(a.meta?.lastUpdated),
+        utcInstant(b.provision?.period?.start) -
+          utcInstant(a.provision?.period?.start) ||
+        instant(b.meta?.lastUpdated) - instant(a.meta?.lastUpdated) ||
+        Number(b.provision?.type === "deny") -
+          Number(a.provision?.type === "deny"),
     );
-  const [latest] = history;
+  const deciding = history.find((consent) => decidesAt(consent, now));
   return {
-    sharing: latest?.provision?.type !== "deny",
-    since: latest?.provision?.period?.start,
+    sharing: deciding?.provision?.type !== "deny",
+    since: deciding?.provision?.period?.start,
     history,
   };
 }
@@ -592,9 +631,27 @@ export const recipientActorsOf = (consent: Consent) =>
 export interface OrganizationTarget {
   reference?: string;
   organization?: Organization;
+  /** Base URL of the target server. A full URL below it counts as a relative reference. */
+  serverUrl?: string;
 }
 
-/** True when the reference names the Organization by type and id, by equal text, or by an equal identifier. */
+/** The part after `<serverUrl>/` when the reference is a URL of the target server, else the reference as it is. */
+function relativeToServer(reference: string, serverUrl?: string): string {
+  let base: string | undefined;
+  try {
+    // The server URL can be a path such as "/fhir"; the server sees it as an absolute URL
+    base = serverUrl
+      ? new URL(serverUrl, window.location.origin).href.replace(/\/+$/, "")
+      : undefined;
+  } catch {
+    base = undefined;
+  }
+  return base && reference.startsWith(`${base}/`)
+    ? reference.slice(base.length + 1)
+    : reference;
+}
+
+/** True when the reference names the Organization by equal text, by type and id of a resource of the target server, or by an equal identifier. A full URL of another server does not match by type and id. */
 export function namesOrganization(
   reference: Reference | undefined,
   target: OrganizationTarget,
@@ -603,11 +660,13 @@ export function namesOrganization(
   const wanted = target.reference;
   if (text && wanted) {
     if (text === wanted) return true;
-    const actual = referenceParts(text);
-    const expected = referenceParts(wanted);
+    const relativeText = relativeToServer(text, target.serverUrl);
+    const relativeWanted = relativeToServer(wanted, target.serverUrl);
+    const actual = referenceParts(relativeText);
+    const expected = referenceParts(relativeWanted);
     if (
-      isRelativeReference(text) &&
-      isRelativeReference(wanted) &&
+      isRelativeReference(relativeText) &&
+      isRelativeReference(relativeWanted) &&
       actual?.type === expected?.type &&
       actual?.id === expected?.id
     ) {

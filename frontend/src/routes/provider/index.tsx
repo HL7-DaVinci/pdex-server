@@ -1,8 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useReducer, useRef, useState } from "react";
-import { JobList } from "@/components/async-job/job-list";
-import { JobStatus } from "@/components/async-job/job-status";
+import { JobResults } from "@/components/async-job/job-results";
 import { MatchResult } from "@/components/provider/match-result";
 import { MemberBlockEditor } from "@/components/provider/member-block";
 import { MemberList } from "@/components/provider/member-list";
@@ -87,7 +86,6 @@ function MatchContent({ serverUrl }: { serverUrl: string }) {
   const [selectedKey, setSelectedKey] = useState(members[0].key);
   const [, refreshJobs] = useReducer((count: number) => count + 1, 0);
   const jobs = newestFirst(listJobs(serverUrl));
-  const selectedJob = jobs.find((job) => job.id === jobId) ?? jobs[0];
   const selected = members.find(({ key }) => key === selectedKey) ?? members[0];
   const selectedIndex = members.indexOf(selected);
   const memberKey = selected.key;
@@ -225,48 +223,16 @@ function MatchContent({ serverUrl }: { serverUrl: string }) {
           }
         />
       )}
-      {step === "results" &&
-        (selectedJob ? (
-          <div className="grid gap-8 lg:grid-cols-[17rem_minmax(0,1fr)]">
-            <JobList
-              jobs={jobs}
-              selectedId={selectedJob.id}
-              onSelect={(id) =>
-                void navigate({
-                  to: ".",
-                  replace: true,
-                  search: (previous) => ({ ...previous, job: id }),
-                })
-              }
-            />
-            <JobStatus
-              key={selectedJob.id}
-              job={selectedJob}
-              onRemoved={() => {
-                refreshJobs();
-                if (
-                  jobId &&
-                  !listJobs(serverUrl).some(({ id }) => id === jobId)
-                ) {
-                  void navigate({
-                    to: ".",
-                    replace: true,
-                    search: ({ job: _gone, ...rest }) => rest,
-                  });
-                }
-              }}
-            >
-              {({ manifest }) =>
-                manifest &&
-                selectedJob.kind === "provider-member-match" && (
-                  <MatchResult manifest={manifest} />
-                )
-              }
-            </JobStatus>
-          </div>
-        ) : (
-          <p className="text-sm text-muted-foreground">No jobs in this tab</p>
-        ))}
+      {step === "results" && (
+        <JobResults jobs={jobs} jobId={jobId} onRemoved={refreshJobs}>
+          {({ manifest }, job) =>
+            manifest &&
+            job.kind === "provider-member-match" && (
+              <MatchResult manifest={manifest} />
+            )
+          }
+        </JobResults>
+      )}
     </div>
   );
 }

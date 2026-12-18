@@ -534,10 +534,11 @@ app:
   proxy:
     enabled: true
     passthrough: true
-  ssl-verify: true
+  ssl-verify: false
   auth:
     enabled: true
-    issuer: https://udap-security.fast.hl7.org
+    # issuer: https://udap-security.fast.hl7.org
+    issuer: https://localhost:5001
     public-endpoints: []
     bypass-header: X-Bypass-Auth
     static-token: bypass-auth

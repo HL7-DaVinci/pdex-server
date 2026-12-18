@@ -8,7 +8,7 @@ import type {
   Provenance,
   Reference,
 } from "fhir/r4";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   activePayerToPayerConsent,
   adjudicationValue,
@@ -410,6 +410,11 @@ describe("adjudicationValue and denialReasons", () => {
   });
 });
 
+vi.hoisted(() => {
+  // A zone ahead of UTC shows a time with no offset that is read as local time.
+  process.env.TZ = "Pacific/Auckland";
+});
+
 function consent(overrides: Partial<Consent> = {}): Consent {
   return {
     resourceType: "Consent",
@@ -496,6 +501,16 @@ describe("sharingState", () => {
     ).toBe(false);
   });
 
+  it("counts a deny record that names the plan with the full URL of the target server", () => {
+    const serverUrl = "http://a.example/fhir";
+    const state = sharingState(
+      [denyOf([{ reference: `${serverUrl}/Organization/payer-a` }])],
+      { ...planA, serverUrl },
+    );
+    expect(state.sharing).toBe(false);
+    expect(state.history).toHaveLength(1);
+  });
+
   it("does not count a record with no organization", () => {
     expect(sharingState([denyOf(undefined)], planA).sharing).toBe(true);
   });
@@ -576,6 +591,164 @@ describe("sharingState", () => {
       planA,
     );
     expect(state).toEqual({ sharing: true, since: undefined, history: [] });
+  });
+
+  describe("rule of the server", () => {
+    const now = new Date("2026-06-01T12:00:00Z");
+    const withPeriod = (
+      type: "deny" | "permit" | undefined,
+      period: { start?: string; end?: string },
+      lastUpdated?: string,
+    ) =>
+      consent({
+        meta: { profile: [PROVIDER_CONSENT_PROFILE], lastUpdated },
+        provision: { type, period },
+      });
+
+    it("does not let a Consent with no type decide, and keeps it in the history", () => {
+      const noType = withPeriod(undefined, { start: "2026-05-01" });
+      const state = sharingState(
+        [startingAt("deny", "2026-01-01"), noType],
+        planA,
+        now,
+      );
+      expect(state.sharing).toBe(false);
+      expect(state.since).toBe("2026-01-01");
+      expect(state.history).toHaveLength(2);
+      expect(state.history[0]).toBe(noType);
+    });
+
+    it("does not let a permit with no start decide", () => {
+      const state = sharingState(
+        [startingAt("deny", "2026-01-01"), withPeriod("permit", {})],
+        planA,
+        now,
+      );
+      expect(state.sharing).toBe(false);
+    });
+
+    it("lets a deny with no start or an unreadable start decide as the oldest", () => {
+      expect(sharingState([withPeriod("deny", {})], planA, now).sharing).toBe(
+        false,
+      );
+      expect(
+        sharingState([withPeriod("deny", { start: "not a date" })], planA, now)
+          .sharing,
+      ).toBe(false);
+      expect(
+        sharingState(
+          [withPeriod("deny", {}), startingAt("permit", "2026-01-01")],
+          planA,
+          now,
+        ).sharing,
+      ).toBe(true);
+    });
+
+    it("reads a start with a time and no offset as UTC", () => {
+      const state = sharingState(
+        [
+          startingAt("permit", "2026-03-01T10:00:00Z"),
+          startingAt("deny", "2026-03-01T10:00:01"),
+        ],
+        planA,
+        now,
+      );
+      expect(state.sharing).toBe(false);
+      const zone = sharingState(
+        [
+          startingAt("permit", "2026-03-01T10:00:00+14:00"),
+          startingAt("deny", "2026-03-01T00:00:00"),
+        ],
+        planA,
+        now,
+      );
+      expect(zone.sharing).toBe(false);
+    });
+
+    it("reads a start with no offset as UTC, not as local time", () => {
+      expect(
+        sharingState([startingAt("deny", "2026-06-01T13:00:00")], planA, now)
+          .sharing,
+      ).toBe(true);
+    });
+
+    it("does not let a Consent that has not started decide", () => {
+      const state = sharingState(
+        [startingAt("deny", "2026-01-01"), startingAt("permit", "2030-01-01")],
+        planA,
+        now,
+      );
+      expect(state.sharing).toBe(false);
+      expect(state.history).toHaveLength(2);
+      expect(
+        sharingState([startingAt("deny", "2026-06-01T12:00:01")], planA, now)
+          .sharing,
+      ).toBe(true);
+    });
+
+    it("does not let a Consent with a past end decide", () => {
+      const state = sharingState(
+        [
+          startingAt("permit", "2026-01-01"),
+          withPeriod("deny", { start: "2026-03-01", end: "2026-04-01" }),
+        ],
+        planA,
+        now,
+      );
+      expect(state.sharing).toBe(true);
+      expect(state.since).toBe("2026-01-01");
+    });
+
+    it.each([
+      ["2026-06-01", false],
+      ["2026-05-31", true],
+      ["2026-06", false],
+      ["2026-05", true],
+      ["2026", false],
+      ["2025", true],
+      ["2026-06-01T12:00:00", false],
+      ["2026-06-01T11:59:59.999", true],
+      ["2026-06-01T12:00:00.001", false],
+      ["2026-06-01T12:00:01", false],
+      ["2026-06-01T13:00:00", false],
+      ["2026-06-01T12:00:01+00:00", false],
+      ["2026-06-01T11:59:59Z", true],
+      ["garbage", false],
+    ])("reads the end %s as ended: %s", (end, ended) => {
+      const state = sharingState(
+        [withPeriod("deny", { start: "2026-01-01", end })],
+        planA,
+        now,
+      );
+      expect(state.sharing).toBe(ended);
+    });
+
+    it("uses lastUpdated, then deny before permit, when the starts are equal", () => {
+      const older = startingAt("deny", "2026-03-01", "2026-03-01T08:00:00Z");
+      const newer = startingAt("permit", "2026-03-01", "2026-03-01T09:00:00Z");
+      expect(sharingState([older, newer], planA, now).sharing).toBe(true);
+      expect(
+        sharingState(
+          [
+            startingAt("permit", "2026-03-01"),
+            startingAt("deny", "2026-03-01"),
+          ],
+          planA,
+          now,
+        ).sharing,
+      ).toBe(false);
+    });
+
+    it("is on when no Consent decides", () => {
+      const state = sharingState(
+        [withPeriod("deny", { start: "2030-01-01" })],
+        planA,
+        now,
+      );
+      expect(state.sharing).toBe(true);
+      expect(state.since).toBeUndefined();
+      expect(state.history).toHaveLength(1);
+    });
   });
 });
 
@@ -1628,6 +1801,77 @@ describe("namesOrganization", () => {
         { reference: "Organization/payer-a" },
       ),
     ).toBe(false);
+  });
+
+  describe("with the URL of the target server", () => {
+    const serverUrl = "http://a.example/fhir";
+    const wanted = { reference: "Organization/payer-a", serverUrl };
+
+    it("matches a full URL of the target server to a relative target", () => {
+      expect(
+        namesOrganization(
+          { reference: `${serverUrl}/Organization/payer-a` },
+          wanted,
+        ),
+      ).toBe(true);
+      expect(
+        namesOrganization(
+          { reference: `${serverUrl}/Organization/payer-a` },
+          { ...wanted, serverUrl: `${serverUrl}/` },
+        ),
+      ).toBe(true);
+    });
+
+    it("matches a relative reference to a full URL target of the server", () => {
+      expect(
+        namesOrganization(
+          { reference: "Organization/payer-a" },
+          { reference: `${serverUrl}/Organization/payer-a`, serverUrl },
+        ),
+      ).toBe(true);
+    });
+
+    it("does not match a full URL of another host with the same id", () => {
+      expect(
+        namesOrganization(
+          { reference: "http://b.example/fhir/Organization/payer-a" },
+          wanted,
+        ),
+      ).toBe(false);
+    });
+
+    it("does not match a URL that only shares the prefix", () => {
+      expect(
+        namesOrganization(
+          { reference: "http://a.example/fhir2/Organization/payer-a" },
+          wanted,
+        ),
+      ).toBe(false);
+    });
+
+    it("resolves a path-only server URL against the page origin", () => {
+      const path = { reference: "Organization/payer-a", serverUrl: "/fhir" };
+      expect(
+        namesOrganization(
+          {
+            reference: `${window.location.origin}/fhir/Organization/payer-a`,
+          },
+          path,
+        ),
+      ).toBe(true);
+      expect(
+        namesOrganization({ reference: "/fhir/Organization/payer-a" }, path),
+      ).toBe(false);
+    });
+
+    it("does not match a full URL when no server URL is known", () => {
+      expect(
+        namesOrganization(
+          { reference: `${serverUrl}/Organization/payer-a` },
+          { reference: "Organization/payer-a" },
+        ),
+      ).toBe(false);
+    });
   });
 
   it("is false with no reference and no identifier, or a different identifier", () => {

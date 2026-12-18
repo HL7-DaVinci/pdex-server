@@ -57,7 +57,7 @@ function consentSummary(block: MemberBlock) {
   return <CellParts parts={[npis, attestedOn]} />;
 }
 
-async function copy(text: string) {
+export async function copy(text: string) {
   try {
     await navigator.clipboard.writeText(text);
     toast.success("JSON copied to clipboard");

@@ -8,7 +8,7 @@ export interface StoredJob {
   statusUrl: string;
   requestUrl: string;
   startedAt?: string;
-  /** The members of the request, for the job list. */
+  /** A short text of the request, for the job list. */
   summary?: string;
 }
 

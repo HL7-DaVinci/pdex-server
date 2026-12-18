@@ -71,7 +71,7 @@ public class AsyncJobStatus {
       case COMPLETED -> writeManifest(details, response, info);
       case FAILED -> {
         IBaseOperationOutcome outcome = OperationOutcomeUtil.newInstance(ctx);
-        OperationOutcomeUtil.addIssue(ctx, outcome, "error", info.getErrorMessage(), null, null);
+        OperationOutcomeUtil.addIssue(ctx, outcome, "error", info.getErrorMessage(), null, "processing");
         writeOutcome(response, Constants.STATUS_HTTP_500_INTERNAL_ERROR, outcome);
       }
       default -> {
@@ -85,17 +85,26 @@ public class AsyncJobStatus {
 
   private void writeManifest(ServletRequestDetails details, HttpServletResponse response, JobInstance info)
       throws IOException {
-    BulkExportJobResults results = JsonUtil.deserialize(info.getReport(), BulkExportJobResults.class);
+    AsyncJobResults results = JsonUtil.deserialize(info.getReport(), AsyncJobResults.class);
 
     BulkExportResponseJson manifest = new BulkExportResponseJson();
-    manifest.setTransactionTime(info.getStartTime() != null ? info.getStartTime() : info.getCreateTime());
+    if (results.getTransactionTime() != null) {
+      manifest.setTransactionTime(results.getTransactionTime());
+    } else {
+      manifest.setTransactionTime(info.getStartTime() != null ? info.getStartTime() : info.getCreateTime());
+    }
     manifest.setRequiresAccessToken(requiresAccessToken);
     manifest.setRequest(results.getOriginalRequestUrl());
     String serverBase = StringUtils.removeEnd(details.getServerBaseForRequest(), "/");
     for (Map.Entry<String, List<String>> entry : results.getResourceTypeToBinaryIds().entrySet()) {
       for (String binaryId : entry.getValue()) {
         String url = serverBase + "/" + new IdType(binaryId).toUnqualifiedVersionless().getValue();
-        manifest.addOutput().setType(entry.getKey()).setUrl(url);
+        BulkExportResponseJson.Output file = new BulkExportResponseJson.Output().setType(entry.getKey()).setUrl(url);
+        if ("OperationOutcome".equals(entry.getKey())) {
+          manifest.getError().add(file);
+        } else {
+          manifest.getOutput().add(file);
+        }
       }
     }
     response.setStatus(Constants.STATUS_HTTP_200_OK);
@@ -107,7 +116,7 @@ public class AsyncJobStatus {
   private void handleDelete(HttpServletResponse response, String jobId, JobInstance info) throws IOException {
     if (info.getStatus().isEnded()) {
       if (StringUtils.isNotEmpty(info.getReport())) {
-        deleteResultBinaries(JsonUtil.deserialize(info.getReport(), BulkExportJobResults.class));
+        deleteResultBinaries(JsonUtil.deserialize(info.getReport(), AsyncJobResults.class));
       }
       jobPersistence.deleteInstanceAndChunks(jobId);
     } else {

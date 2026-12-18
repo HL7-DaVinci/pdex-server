@@ -16,6 +16,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { useFhirServer } from "@/hooks/use-fhir-server";
 import {
   useConsents,
   useOrganization,
@@ -58,12 +59,13 @@ function usePriorPlan(
   consents: Consent[] | undefined,
   current: OrganizationTarget,
 ) {
+  const { serverUrl } = useFhirServer();
   const payorReference = organizationPayor(coverage);
   const organization = useOrganization(payorReference).data ?? undefined;
   const now = new Date();
   const consent = activePayerToPayerConsent(
     consents ?? [],
-    { reference: payorReference?.reference, organization },
+    { reference: payorReference?.reference, organization, serverUrl },
     current,
     now,
   );
@@ -265,15 +267,18 @@ export function PayerToPayer({
   const consents = useConsents(memberId);
   const currentPayer = useOrganization(plan ?? undefined);
   const save = useSavePayerToPayerConsent(memberId);
+  const { serverUrl } = useFhirServer();
   const { records, isLoading, isError, error, pagination } =
     usePagedSearch<Coverage>("Coverage", { patient: memberId });
   const current: OrganizationTarget = {
     reference: plan?.reference,
     organization: currentPayer.data ?? undefined,
+    serverUrl,
   };
   const isSelected = (coverage: Coverage) =>
     namesOrganization(organizationPayor(coverage), {
       reference: plan?.reference,
+      serverUrl,
     });
 
   return (

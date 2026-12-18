@@ -1,0 +1,62 @@
+import { useNavigate } from "@tanstack/react-router";
+import type { ReactNode } from "react";
+import { JobList } from "@/components/async-job/job-list";
+import { JobStatus } from "@/components/async-job/job-status";
+import type { AsyncJobResult } from "@/hooks/use-async-job";
+import { useFhirServer } from "@/hooks/use-fhir-server";
+import { listJobs, type StoredJob } from "@/lib/async-job";
+
+/**
+ * The job list and the detail of the selected job. The selected job is the `job` of the URL,
+ * else the first of `jobs`.
+ */
+export function JobResults({
+  jobs,
+  jobId,
+  onRemoved,
+  children,
+}: {
+  jobs: StoredJob[];
+  jobId?: string;
+  /** Called after a job left the store, so the page reads the jobs again. */
+  onRemoved: () => void;
+  children?: (result: AsyncJobResult, job: StoredJob) => ReactNode;
+}) {
+  const { serverUrl } = useFhirServer();
+  const navigate = useNavigate();
+  const selectedJob = jobs.find((job) => job.id === jobId) ?? jobs[0];
+  if (!selectedJob) {
+    return <p className="text-sm text-muted-foreground">No jobs in this tab</p>;
+  }
+  return (
+    <div className="grid gap-8 lg:grid-cols-[17rem_minmax(0,1fr)]">
+      <JobList
+        jobs={jobs}
+        selectedId={selectedJob.id}
+        onSelect={(id) =>
+          void navigate({
+            to: ".",
+            replace: true,
+            search: (previous) => ({ ...previous, job: id }),
+          })
+        }
+      />
+      <JobStatus
+        key={selectedJob.id}
+        job={selectedJob}
+        onRemoved={() => {
+          onRemoved();
+          if (jobId && !listJobs(serverUrl).some(({ id }) => id === jobId)) {
+            void navigate({
+              to: ".",
+              replace: true,
+              search: ({ job: _gone, ...rest }) => rest,
+            });
+          }
+        }}
+      >
+        {children && ((result) => children(result, selectedJob))}
+      </JobStatus>
+    </div>
+  );
+}

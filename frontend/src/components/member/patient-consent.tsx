@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useFhirServer } from "@/hooks/use-fhir-server";
 import {
   useConsents,
   useCreateConsent,
@@ -31,6 +32,7 @@ export function PatientConsent({
   const consents = useConsents(memberId);
   const createConsent = useCreateConsent(memberId);
   const organization = useOrganization(plan ?? undefined);
+  const { serverUrl } = useFhirServer();
   const providerHeadingId = useId();
   const [pendingChoice, setPendingChoice] = useState<"deny" | "permit" | null>(
     null,
@@ -40,6 +42,7 @@ export function PatientConsent({
   const { sharing, since } = sharingState(consents.data ?? [], {
     reference: plan?.reference,
     organization: organization.data ?? undefined,
+    serverUrl,
   });
   const actionLabel = (type: "deny" | "permit") =>
     type === "deny" ? "Stop sharing" : "Start sharing again";

@@ -26,4 +26,8 @@ public class ProviderMemberMatchJobParameters implements IModelJson {
   @JsonProperty
   private String payerOrganization;
 
+  @Getter @Setter
+  @JsonProperty
+  private String serverBase;
+
 }
