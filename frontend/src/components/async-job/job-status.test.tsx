@@ -47,7 +47,7 @@ describe("JobStatus", () => {
     localStorage.clear();
     localStorage.setItem("fhir-server-url", server);
     sessionStorage.clear();
-    saveJob(server, job);
+    saveJob(server, "", job);
     fetchMock.mockReset();
     vi.stubGlobal("fetch", fetchMock);
   });
@@ -89,7 +89,7 @@ describe("JobStatus", () => {
     expect(screen.getByText("running")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
 
-    expect(listJobs(server)).toEqual([]);
+    expect(listJobs(server, "")).toEqual([]);
     expect(onRemoved).toHaveBeenCalledTimes(1);
   });
 
@@ -105,7 +105,7 @@ describe("JobStatus", () => {
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
 
-    expect(listJobs(server)).toEqual([]);
+    expect(listJobs(server, "")).toEqual([]);
     expect(onRemoved).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });

@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useEffect } from "react";
+import { B2bTokenForm } from "@/components/b2b-token-form";
 import { PatientPicker, ScenarioChooser } from "@/components/scenario-chooser";
 import {
   INSECURE_PAGE,
@@ -12,6 +13,7 @@ import {
   useSignInStatus,
   Value,
 } from "@/components/sign-in-section";
+import { TokenDialog } from "@/components/token-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -20,6 +22,7 @@ import {
 } from "@/hooks/use-clinical-api";
 import { useFhirServer } from "@/hooks/use-fhir-server";
 import { type OpenScenario, useOpenScenario } from "@/hooks/use-open-scenario";
+import { isB2bObject, npiFromIdentifier } from "@/lib/b2b-token";
 import { getStoredSignInFields, type SignInStatus } from "@/lib/sign-in";
 
 interface SignInGateProps {
@@ -191,17 +194,31 @@ export function SignInGate({ children, onOpenSettings }: SignInGateProps) {
       </p>
       <ScenarioChooser
         provider={
-          <>
-            <p className="text-sm">
-              The B2B sign-in is not built. This scenario starts only on a
-              server that needs no sign-in.
-            </p>
-            <p className="text-sm">
-              For the server of this app, add its bypass header (
-              <code>app.auth.bypass-header</code>, default{" "}
-              <code>X-Bypass-Auth</code>) as a custom header in the settings.
-            </p>
-          </>
+          server !== undefined && status?.udapB2b?.offered ? (
+            <B2bTokenForm
+              key={server}
+              server={server}
+              offer={status.udapB2b}
+              withPeople={
+                ownServer && window.APP_CONFIG?.login?.people === true
+              }
+            />
+          ) : (
+            <>
+              <p className="text-sm">
+                {status?.udapB2b?.reason ??
+                  "The app found no B2B token for this server."}
+              </p>
+              {ownServer && (
+                <p className="text-sm">
+                  For the server of this app, add its bypass header (
+                  <code>app.auth.bypass-header</code>, default{" "}
+                  <code>X-Bypass-Auth</code>) as a custom header in the
+                  settings.
+                </p>
+              )}
+            </>
+          )
         }
       >
         {picker ? (
@@ -237,6 +254,45 @@ const SCENARIO_NAMES: Record<OpenScenario["scenario"], string> = {
 
 function ScenarioBadge({ scenario }: { scenario: OpenScenario["scenario"] }) {
   return <Badge variant="outline">{SCENARIO_NAMES[scenario]}</Badge>;
+}
+
+/**
+ * The organization of a B2B token, from the `hl7-b2b` object as the app sent
+ * it: the `organization_name` when there is one, then the `organization_id`,
+ * short for an NPI. The title holds the full `organization_id`.
+ */
+function OrganizationLabel({ hl7B2b }: { hl7B2b: unknown }) {
+  const object = isB2bObject(hl7B2b) ? hl7B2b : undefined;
+  const sent = object?.organization_id;
+  const id =
+    sent === undefined || typeof sent === "string"
+      ? sent
+      : JSON.stringify(sent);
+  const npi = npiFromIdentifier(sent);
+  const name = object?.organization_name;
+  const missing = object ? "No organization_id sent" : "No hl7-b2b object sent";
+  return (
+    <span
+      className="flex min-w-0 max-w-96 items-baseline gap-2 overflow-hidden text-xs whitespace-nowrap text-muted-foreground"
+      title={id ?? missing}
+    >
+      {id === undefined ? (
+        <span className="truncate font-mono">{missing}</span>
+      ) : (
+        <>
+          {typeof name === "string" && name.trim() !== "" && (
+            // Below xl there is no room for both; from xl up, the large factor makes the name give way first
+            <span className="hidden min-w-0 shrink-[999] truncate xl:inline">
+              {name}
+            </span>
+          )}
+          <span className="min-w-0 truncate font-mono">
+            {npi ? `NPI ${npi}` : id}
+          </span>
+        </>
+      )}
+    </span>
+  );
 }
 
 /**
@@ -280,6 +336,17 @@ export function SignedInUser() {
   if (server === undefined || !status?.signedIn) {
     return null;
   }
+  const tokenView = window.APP_CONFIG?.login?.tokenView === true;
+  if (status.grant === "client_credentials") {
+    return (
+      <div className="flex min-w-0 items-center gap-2">
+        <ScenarioBadge scenario="provider" />
+        <OrganizationLabel hl7B2b={status.hl7B2b} />
+        {tokenView && <TokenDialog server={server} />}
+        <SignOutButton server={server} reloadPage />
+      </div>
+    );
+  }
   return (
     <div className="flex items-center gap-2">
       {status.patient && <ScenarioBadge scenario="patient" />}
@@ -295,6 +362,7 @@ export function SignedInUser() {
               .join("/")}`
           : "Signed in"}
       </span>
+      {tokenView && <TokenDialog server={server} />}
       <SignOutButton server={server} />
     </div>
   );

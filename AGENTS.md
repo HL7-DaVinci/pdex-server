@@ -36,7 +36,7 @@ The IG decides the behavior. When the IG and base FHIR differ, follow the IG. `P
 
 ### Provider match: `providermembermatch/`
 
-`POST Group/$provider-member-match` puts each member in one result Group: matched, not matched, or consent constrained. A match needs an active attestation that shares an NPI with a treatment relationship Group of the payer. The payer is the first `CoverageToMatch.payor` that names an Organization of this server. The matched Group is always returned, also with no member.
+`POST Group/$provider-member-match` puts each member in one result Group: matched, not matched, or consent constrained. A match needs an active attestation that shares an NPI with a treatment relationship Group of the payer. The payer is the first `CoverageToMatch.payor` that names an Organization of this server. The matched Group is always returned, also with no member. The manifest `error` file has one OperationOutcome for each non-matched member, with the reason in `diagnostics` and the path of its MemberBundle in `expression`. The IG defines no reason code, so this follows the Bulk Data pattern. `app.provider-match.reasons.enabled: false` turns it off.
 
 ### Provider export: `export/`
 
@@ -48,11 +48,28 @@ The IG decides the behavior. When the IG and base FHIR differ, follow the IG. `P
 - A record that also belongs to an opted-out second person is left out.
 - Claims go out in a non-financial form (`NonFinancialClaim`).
 - The generic `Group/[id]/$export` gives 400 on a Group with a Provider Access profile (`ProviderAccessGroupExportBlock`).
-- Limit: the export does not check which provider asks for the Group.
+- For a request with claims, the Group must hold the owner identifier of the request (see Provider tokens).
+
+### Provider tokens
+
+`common/ProviderAccessOwner` holds each rule. The owner value is the `organization_id` claim: a non-blank string of at most 200 characters, or the request has none.
+- The jobs put the owner on the job, as a `Group.identifier` with system `urn:ietf:rfc:3986` on each result Group, in `characteristic.valueReference` of the matched Group, and as a `meta.security` label on each result file. The IG names these two Group elements for the requesting provider, and `managingEntity` is the payer. A second label names the type that a token must cover to read the file.
+- `ScopeAuthorizationInterceptor` puts the Provider Access rule before the scope rules. It refuses a result Group or file of another owner, a file of a type that the token does not cover, and each write of a result. The owner reads its files with no `Binary` scope.
+- A Group search gets the owner identifier as a search parameter. `AsyncJobStatus` gives 404 for a job of another owner, then 403 when the token does not cover the types of the job. A `system/` scope on `Group` covers both status operations.
+- A type is covered by a `system/` scope of the type or of `*` with the letter `r`. The export writes only the covered types.
+- The Group and file rules and the Group search narrowing are part of the scope rules, and are off with `app.auth.scopes.enabled: false`. The kick-off and status checks run for each request with claims.
+- A request with no claims has none of these limits.
+- Limits: a plain FHIR request follows the scope rule only, a later search page needs no token and is not checked, and HAPI's own operations are not checked against these rules.
 
 ### Opt-out rule
 
 `common/ProviderAccessOptOut` decides for match and export. Of the active provider-access Consents for the payer that are in force, the one with the newest `provision.period.start` decides. The save time only breaks a tie. `sharingState` in `frontend/src/lib/member-record.ts` is the same rule for the patient pages, so change both together.
+
+### Provider token in the sign-in component: `login/`
+
+`POST /auth/b2b` gets a UDAP B2B token (`client_credentials`) for a target server. The B2B client is a second registration with its own client URI, the second URI name of the certificate. The `hl7-b2b` object goes into the client assertion as the tester sent it, with no check. The session holds one token set for each target, and a B2B token has no refresh. The patient sign-in and its registration scope do not change with it.
+
+`GET /auth/token` gives the access token that the session holds for a target server, for the "View token" dialog. It is the only answer that holds a token, and `GET /auth/status` never does. `app.login.token-view.enabled: false` turns it off. While it is on, each script of the page can request the token.
 
 ### Not reworked yet
 
@@ -64,6 +81,12 @@ A testing tool for testers and developers, not a product for patients or provide
 
 - Show FHIR ids, codes and references as they are. Do not use "my" or "your", and do not put IG requirement ids in page text or server messages.
 - Routes go by persona: `/patient` (record, prior authorizations, consent) and `/provider` (match, then export from `/provider/groups/[id]`).
+- The Provider Access card on the sign-in page requests a B2B token. A session with that token is the provider scenario. For the server of this app, the card starts with a complete `hl7-b2b` object from `GET /auth/people`: a provider Organization and a Practitioner that a PractitionerRole links, with their NPIs. One select gives each such pair, and each provider Organization with no linked Practitioner. The tester can change each value. One button shows the fields and the JSON of the object. They start hidden only when the object is exactly one that the select gives. A new token and the sign-out load the page again, so that no data of the first organization stays in memory.
+- The match page takes the NPI defaults of the attestation from the `hl7-b2b` object of the session: `subject_id` and `organization_id`. A session with no object, on the server of this app, takes the default requester of the card. The draft of the request and the job lists of the match and export pages belong to one server and one requester. A job of another requester stays in `sessionStorage` and is not listed.
+- The match form warns when a member lacks an element that the profiles of the request require, and it still sends the request. `missingElements` in `src/lib/provider-match.ts` holds these rules. A warning states a fact about the request, not what a server does. The check covers only those elements and is not a validator.
+- The match result lists the issues of the manifest `error` files in a table (`ErrorIssues` in `components/async-job/`). It shows them as sent and does not join an issue to a Group member.
+- For a provider session the header shows the `organization_name` and the NPI of the `organization_id` of the `hl7-b2b` object, with the full `organization_id` in the title. An `organization_id` in another form shows as sent.
+- The header has a "View token" button for a signed-in session. The dialog requests the token when it opens and holds it only while it is open. The token never goes into browser storage, the query cache or the request log.
 - Do not write resource ids or expected results of the seed data in the code. Read them from the target server.
 - Show request and response bodies in Monaco. The request editor must be able to send invalid requests.
 - Send FHIR requests through `src/hooks/use-fhir-api.ts`, so that they get the headers and show in the request log.

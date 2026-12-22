@@ -9,8 +9,11 @@ import { RequestReview } from "@/components/provider/request-review";
 import { StepBar } from "@/components/step-bar";
 import { Button } from "@/components/ui/button";
 import { useFhirServer } from "@/hooks/use-fhir-server";
+import {
+  type MatchRequester,
+  useMatchRequester,
+} from "@/hooks/use-match-requester";
 import { listJobs, newestFirst, saveJob, startAsyncJob } from "@/lib/async-job";
-import { toAuthServer } from "@/lib/fhir-config";
 import { clearDraft, loadDraft, saveDraft } from "@/lib/match-draft";
 import {
   buildMatchRequest,
@@ -36,9 +39,6 @@ export const Route = createFileRoute("/provider/")({
   component: MatchPage,
 });
 
-const OWN_PRACTITIONER_NPI = "1999900032";
-const OWN_ORGANIZATION_NPI = "1999900024";
-
 type Attestation = Pick<
   MemberFields,
   "practitionerNpi" | "organizationNpi" | "attestedOn"
@@ -57,35 +57,52 @@ function newBlock(attestation: Attestation): MemberBlock {
   });
 }
 
-function ownAttestation(ownServer: boolean): Attestation {
+function ownAttestation({
+  practitionerNpi,
+  organizationNpi,
+}: MatchRequester): Attestation {
   return {
-    practitionerNpi: ownServer ? OWN_PRACTITIONER_NPI : "",
-    organizationNpi: ownServer ? OWN_ORGANIZATION_NPI : "",
+    practitionerNpi,
+    organizationNpi,
     attestedOn: new Date().toISOString().slice(0, 10),
   };
 }
 
 function MatchPage() {
   const { serverUrl } = useFhirServer();
-  // The draft and the jobs belong to one server
-  return <MatchContent key={serverUrl} serverUrl={serverUrl} />;
+  // The form takes its start values once, so it mounts after they are settled
+  const requester = useMatchRequester(serverUrl);
+  if (requester.loading) {
+    return <p className="p-6 text-xs text-muted-foreground">Loading...</p>;
+  }
+  // The draft and the jobs belong to one server and one requester
+  return (
+    <MatchContent key={serverUrl} serverUrl={serverUrl} requester={requester} />
+  );
 }
 
-function MatchContent({ serverUrl }: { serverUrl: string }) {
-  const ownServer = toAuthServer(serverUrl) === "/fhir";
+function MatchContent({
+  serverUrl,
+  requester,
+}: {
+  serverUrl: string;
+  requester: MatchRequester;
+}) {
   const { step = "members", job: jobId } = Route.useSearch();
   const navigate = useNavigate();
   const nextKey = useRef(0);
   const [members, setMembers] = useState(() =>
-    (loadDraft(serverUrl) ?? [newBlock(ownAttestation(ownServer))]).map(
-      (block) => ({ key: nextKey.current++, block }),
-    ),
+    (
+      loadDraft(serverUrl, requester.key) ?? [
+        newBlock(ownAttestation(requester)),
+      ]
+    ).map((block) => ({ key: nextKey.current++, block })),
   );
   // The server fill calls onChange after an await, so changes must start from the latest list
   const membersRef = useRef(members);
   const [selectedKey, setSelectedKey] = useState(members[0].key);
   const [, refreshJobs] = useReducer((count: number) => count + 1, 0);
-  const jobs = newestFirst(listJobs(serverUrl));
+  const jobs = newestFirst(listJobs(serverUrl, requester.key));
   const selected = members.find(({ key }) => key === selectedKey) ?? members[0];
   const selectedIndex = members.indexOf(selected);
   const memberKey = selected.key;
@@ -104,6 +121,7 @@ function MatchContent({ serverUrl }: { serverUrl: string }) {
     setMembers(next);
     saveDraft(
       serverUrl,
+      requester.key,
       next.map(({ block }) => block),
     );
     return next;
@@ -120,7 +138,7 @@ function MatchContent({ serverUrl }: { serverUrl: string }) {
       ),
     meta: { handledErrors: "all" },
     onSuccess: (job, { summary }) => {
-      saveJob(serverUrl, { ...job, summary });
+      saveJob(serverUrl, requester.key, { ...job, summary });
       refreshJobs();
       goTo("results", job.id);
     },
@@ -156,7 +174,7 @@ function MatchContent({ serverUrl }: { serverUrl: string }) {
     clearDraft(serverUrl);
     const fresh = {
       key: nextKey.current++,
-      block: newBlock(ownAttestation(ownServer)),
+      block: newBlock(ownAttestation(requester)),
     };
     membersRef.current = [fresh];
     setMembers([fresh]);

@@ -28,6 +28,7 @@ import {
   isMemberBlock,
   type MemberBlock,
   type MemberFields,
+  missingElements,
 } from "@/lib/provider-match";
 import { cn } from "@/lib/utils";
 
@@ -48,15 +49,26 @@ function Field({
   onChange,
   type,
   hint,
+  warning,
+  warningId,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   type?: "date";
   hint?: string;
+  /** The sentence of a missing required element. It is a warning, not an error. */
+  warning?: string;
+  /** The id of a warning that another place shows, for a field that shares it. */
+  warningId?: string;
 }) {
   const id = useId();
   const hintId = `${id}-hint`;
+  const ownWarningId = `${id}-warning`;
+  const describedBy =
+    [hint && hintId, warning && ownWarningId, warningId]
+      .filter(Boolean)
+      .join(" ") || undefined;
   return (
     <div className="space-y-1.5">
       <Label htmlFor={id} className="text-xs text-muted-foreground">
@@ -65,7 +77,7 @@ function Field({
       <Input
         id={id}
         className="h-9"
-        aria-describedby={hint ? hintId : undefined}
+        aria-describedby={describedBy}
         // A partial date from the JSON editor stays visible as text
         type={type === "date" && FULL_DATE.test(value) ? "date" : "text"}
         value={value}
@@ -76,6 +88,11 @@ function Field({
           {hint}
         </p>
       )}
+      {warning && (
+        <p id={ownWarningId} className="text-xs text-warning-text">
+          {warning}
+        </p>
+      )}
     </div>
   );
 }
@@ -83,11 +100,14 @@ function Field({
 function GenderField({
   value,
   onChange,
+  warning,
 }: {
   value: string;
   onChange: (value: string) => void;
+  warning?: string;
 }) {
   const id = useId();
+  const warningId = `${id}-warning`;
   const options =
     value && !GENDERS.includes(value) ? [...GENDERS, value] : GENDERS;
   return (
@@ -99,7 +119,11 @@ function GenderField({
         value={value}
         onValueChange={(next) => onChange(next === NO_GENDER ? "" : next)}
       >
-        <SelectTrigger id={id} className="h-9 w-full">
+        <SelectTrigger
+          id={id}
+          className="h-9 w-full"
+          aria-describedby={warning ? warningId : undefined}
+        >
           <SelectValue placeholder="Not set" />
         </SelectTrigger>
         <SelectContent>
@@ -111,6 +135,11 @@ function GenderField({
           ))}
         </SelectContent>
       </Select>
+      {warning && (
+        <p id={warningId} className="text-xs text-warning-text">
+          {warning}
+        </p>
+      )}
     </div>
   );
 }
@@ -504,10 +533,23 @@ export function MemberBlockEditor({
       : fields.given;
   const payorIdentifier = fields.payor.identifier;
 
-  const text = (key: TextField, label: string, type?: "date") => (
+  const warnings = new Map(
+    missingElements(block).map(({ path, message }) => [path, message]),
+  );
+  const nameWarning = (path: string) =>
+    warnings.get("Patient.name") ?? warnings.get(path);
+  const payorWarning = warnings.get("Coverage.payor");
+  const payorWarningId = `${useId()}-payor-warning`;
+  const text = (
+    key: TextField,
+    label: string,
+    type?: "date",
+    warning?: string,
+  ) => (
     <Field
       label={label}
       type={type}
+      warning={warning}
       value={key === "given" ? shownGiven : fields[key]}
       onChange={(value) => {
         if (key === "given") setGivenDraft(value);
@@ -561,11 +603,27 @@ export function MemberBlockEditor({
         title="MemberPatient"
         help="The patient as the provider knows it."
       >
-        {text("family", "Family name")}
-        {text("given", "Given name")}
-        {text("birthDate", "Birth date", "date")}
+        {text(
+          "family",
+          "Family name",
+          undefined,
+          nameWarning("Patient.name.family"),
+        )}
+        {text(
+          "given",
+          "Given name",
+          undefined,
+          nameWarning("Patient.name.given"),
+        )}
+        {text(
+          "birthDate",
+          "Birth date",
+          "date",
+          warnings.get("Patient.birthDate"),
+        )}
         <GenderField
           value={fields.gender}
+          warning={warnings.get("Patient.gender")}
           onChange={(gender) => setField({ gender })}
         />
         {text("providerPatientId", "Provider patient ID")}
@@ -574,35 +632,59 @@ export function MemberBlockEditor({
         title="CoverageToMatch"
         help="The coverage that the payer matches on."
       >
-        {text("memberId", "Member ID")}
-        <Field
-          label="Payor identifier system"
-          value={payorIdentifier?.system ?? ""}
-          onChange={(system) => setPayorIdentifier({ system })}
-        />
-        <Field
-          label="Payor identifier value"
-          value={payorIdentifier?.value ?? ""}
-          onChange={(value) => setPayorIdentifier({ value })}
-        />
-        <Field
-          label="Payor display"
-          value={fields.payor.display ?? ""}
-          onChange={(display) =>
-            setField({ payor: { ...fields.payor, display } })
-          }
-        />
+        {text(
+          "memberId",
+          "Member ID",
+          undefined,
+          warnings.get("Coverage.subscriberId"),
+        )}
+        {/* One item that spans the grid, so the sentence stays under the payor fields and they start at the first column */}
+        <div className="col-span-full space-y-1.5">
+          <div className={FIELD_GRID}>
+            <Field
+              label="Payor identifier system"
+              warningId={payorWarning ? payorWarningId : undefined}
+              value={payorIdentifier?.system ?? ""}
+              onChange={(system) => setPayorIdentifier({ system })}
+            />
+            <Field
+              label="Payor identifier value"
+              warningId={payorWarning ? payorWarningId : undefined}
+              value={payorIdentifier?.value ?? ""}
+              onChange={(value) => setPayorIdentifier({ value })}
+            />
+            <Field
+              label="Payor display"
+              warningId={payorWarning ? payorWarningId : undefined}
+              value={fields.payor.display ?? ""}
+              onChange={(display) =>
+                setField({ payor: { ...fields.payor, display } })
+              }
+            />
+          </div>
+          {payorWarning && (
+            <p id={payorWarningId} className="text-xs text-warning-text">
+              {payorWarning}
+            </p>
+          )}
+        </div>
       </FieldGroup>
       <FieldGroup
         title="Consent (treatment attestation)"
         help="Who attests the treatment relationship, and when."
       >
-        {text("practitionerNpi", "Practitioner NPI")}
+        {text(
+          "practitionerNpi",
+          "Practitioner NPI",
+          undefined,
+          warnings.get("Consent.performer"),
+        )}
         {text("organizationNpi", "Organization NPI")}
         <Field
           label="Attested on"
           type="date"
           hint="Consent.dateTime, provision.period.start"
+          warning={warnings.get("Consent.dateTime")}
           value={fields.attestedOn}
           onChange={(attestedOn) => setField({ attestedOn })}
         />

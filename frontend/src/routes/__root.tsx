@@ -82,12 +82,14 @@ function RootComponent() {
         }
       >
         <header className="flex h-12 shrink-0 items-center justify-between gap-4 border-b px-4 bg-background/80 backdrop-blur-sm">
-          <div className="flex items-center gap-4">
+          <div className="flex shrink-0 items-center gap-4">
             <div className="flex items-center gap-2">
               <div className="flex h-8 w-8 items-center justify-center rounded-md border border-border bg-background">
                 <span className="text-sm font-semibold tracking-tight">PD</span>
               </div>
-              <span className="text-sm font-semibold">Da Vinci PDex</span>
+              <span className="text-sm font-semibold whitespace-nowrap">
+                Da Vinci PDex
+              </span>
             </div>
 
             <nav className="flex items-center gap-1">
@@ -109,7 +111,7 @@ function RootComponent() {
             </nav>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex min-w-0 items-center gap-3 [&>*:not(:first-child)]:shrink-0">
             <SignedInUser />
             <ServerStatus showLatency />
             <ThemeToggle />

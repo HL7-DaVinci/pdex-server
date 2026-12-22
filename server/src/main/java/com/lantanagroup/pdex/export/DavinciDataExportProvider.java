@@ -24,8 +24,10 @@ import org.slf4j.LoggerFactory;
 
 import com.lantanagroup.pdex.common.AsyncJobStatus;
 import com.lantanagroup.pdex.common.PayerResolver;
+import com.lantanagroup.pdex.common.ProviderAccessOwner;
 import com.lantanagroup.pdex.common.ServerReference;
 import com.lantanagroup.pdex.export.DavinciDataExportJobParameters.PatientReference;
+import com.lantanagroup.pdex.providermembermatch.ProviderMatchGroups;
 
 import ca.uhn.fhir.batch2.api.IJobCoordinator;
 import ca.uhn.fhir.batch2.model.JobInstanceStartRequest;
@@ -38,6 +40,7 @@ import ca.uhn.fhir.rest.annotation.IdParam;
 import ca.uhn.fhir.rest.annotation.Operation;
 import ca.uhn.fhir.rest.annotation.OperationParam;
 import ca.uhn.fhir.rest.api.Constants;
+import ca.uhn.fhir.rest.server.exceptions.ForbiddenOperationException;
 import ca.uhn.fhir.rest.server.exceptions.InvalidRequestException;
 import ca.uhn.fhir.rest.server.servlet.ServletRequestDetails;
 import ca.uhn.fhir.util.UrlUtil;
@@ -50,7 +53,6 @@ public class DavinciDataExportProvider {
   public static final String OPERATION_DAVINCI_DATA_EXPORT_POLL_STATUS = "$davinci-data-export-poll-status";
   public static final String ATR_DEFINITION = "http://hl7.org/fhir/us/davinci-atr/OperationDefinition/davinci-data-export";
 
-  private static final String PROVIDER_MATCH_PROFILE = "http://hl7.org/fhir/us/davinci-pdex/StructureDefinition/pdex-provider-member-match";
   private static final String PROVIDER_DELTA = "hl7.fhir.us.davinci-pdex#provider-delta";
   private static final Set<String> EXPORT_TYPES = Set.of(
       PROVIDER_DELTA, "hl7.fhir.us.davinci-pdex#provider-download", "hl7.fhir.us.davinci-pdex#provider-snapshot");
@@ -85,9 +87,19 @@ public class DavinciDataExportProvider {
   @Operation(name = OPERATION_DAVINCI_DATA_EXPORT, type = Group.class, manualResponse = true, canonicalUrl = ATR_DEFINITION)
   public void davinciDataExport(@IdParam IIdType theGroupId, ServletRequestDetails theRequestDetails) {
     Group group = daoRegistry.getResourceDao(Group.class).read(theGroupId.toUnqualifiedVersionless(), theRequestDetails);
-    String serverBase = StringUtils.removeEnd(theRequestDetails.getServerBaseForRequest(), "/");
-    DavinciDataExportJobParameters jobParameters = jobParameters(theRequestDetails, serverBase);
     String groupId = "Group/" + group.getIdElement().getIdPart();
+    ProviderAccessOwner access = ProviderAccessOwner.of(theRequestDetails);
+    if (access != null && !ProviderAccessOwner.holdsOwner(group, access.requireOwner())) {
+      throw new ForbiddenOperationException(groupId + " is not a result of the organization_id of the access token");
+    }
+    // The scope check also starts the operation for a user or patient scope on Group, but only a system scope on Group
+    // can poll the job.
+    if (access != null && !access.hasSystemScopeOn("Group")) {
+      throw ProviderAccessOwner.insufficientScope("The scopes of the access token do not allow this export: a system "
+          + "scope of Group or of * is required");
+    }
+    String serverBase = StringUtils.removeEnd(theRequestDetails.getServerBaseForRequest(), "/");
+    DavinciDataExportJobParameters jobParameters = jobParameters(theRequestDetails, serverBase, access);
     jobParameters.setGroupId(groupId);
     checkPayer(group, groupId, serverBase);
     jobParameters.setServerBase(serverBase);
@@ -97,8 +109,14 @@ public class DavinciDataExportProvider {
     startRequest.setJobDefinitionId(DavinciDataExportCtx.DAVINCI_DATA_EXPORT);
     startRequest.setParameters(jobParameters);
     Batch2JobStartResponse response = jobCoordinator.startInstance(theRequestDetails, startRequest);
-    logger.info("Started Da Vinci data export job {} for {} with export type {}",
-        response.getInstanceId(), groupId, text(((Parameters) theRequestDetails.getResource()).getParameter(), "exportType"));
+    String exportType = text(((Parameters) theRequestDetails.getResource()).getParameter(), "exportType");
+    if (access == null) {
+      logger.info("Started Da Vinci data export job {} for {} with export type {}",
+          response.getInstanceId(), groupId, exportType);
+    } else {
+      logger.info("Started Da Vinci data export job {} for {} with export type {} by organization_id {} client_id {}",
+          response.getInstanceId(), groupId, exportType, access.owner(), access.clientId());
+    }
 
     String pollLocation = UrlUtil.sanitizeHeaderValue(serverBase + "/" + OPERATION_DAVINCI_DATA_EXPORT_POLL_STATUS
         + "?" + JpaConstants.PARAM_EXPORT_POLL_STATUS_JOB_ID + "=" + response.getInstanceId());
@@ -115,15 +133,17 @@ public class DavinciDataExportProvider {
     if (theJobId == null || StringUtils.isBlank(theJobId.getValueAsString())) {
       throw new InvalidRequestException("The parameter " + JpaConstants.PARAM_EXPORT_POLL_STATUS_JOB_ID + " is required");
     }
-    asyncJobStatus.respond(theRequestDetails, theJobId.getValueAsString(), DavinciDataExportCtx.DAVINCI_DATA_EXPORT);
+    asyncJobStatus.respond(theRequestDetails, theJobId.getValueAsString(), DavinciDataExportCtx.DAVINCI_DATA_EXPORT,
+        info -> {
+          DavinciDataExportJobParameters parameters = info.getParameters(DavinciDataExportJobParameters.class);
+          return new AsyncJobStatus.JobAccess(parameters.getOwner(), parameters.getResourceTypes());
+        });
   }
 
   private void checkPayer(Group group, String groupId, String serverBase) {
-    boolean matchGroup = group.getMeta().getProfile().stream()
-        .anyMatch(p -> p.hasValue() && PROVIDER_MATCH_PROFILE.equals(p.getValue().split("\\|", 2)[0]));
-    if (!matchGroup) {
+    if (!ProviderMatchGroups.hasProfile(group, Set.of(ProviderMatchGroups.MATCH_PROFILE))) {
       throw new InvalidRequestException(groupId + " is not a matched Group of $provider-member-match: it does not have "
-          + "the profile " + PROVIDER_MATCH_PROFILE);
+          + "the profile " + ProviderMatchGroups.MATCH_PROFILE);
     }
     Organization payer = payerResolver.resolve(group.hasManagingEntity() ? group.getManagingEntity() : null, serverBase);
     if (payer == null) {
@@ -133,7 +153,8 @@ public class DavinciDataExportProvider {
   }
 
   /** Reads the body as the client sent it: HAPI reads a parameter with no value as an absent parameter. */
-  private DavinciDataExportJobParameters jobParameters(ServletRequestDetails theRequestDetails, String serverBase) {
+  private DavinciDataExportJobParameters jobParameters(ServletRequestDetails theRequestDetails, String serverBase,
+      ProviderAccessOwner access) {
     List<String> urlParameters = theRequestDetails.getParameters().keySet().stream()
         .filter(name -> !RESPONSE_FORMAT_PARAMETERS.contains(name)).toList();
     if (!urlParameters.isEmpty()) {
@@ -159,7 +180,25 @@ public class DavinciDataExportProvider {
       }
     }
 
+    List<String> defaultTypes = DavinciDataExportRequest.ALL_TYPES;
+    // A type that the token does not cover is refused as sent, never cut from the request. The types are read here only
+    // with claims, so a request with no claims gets its 400 answers in the order of the checks below.
+    if (access != null) {
+      List<String> uncovered = DavinciDataExportRequest.uncoveredTypes(texts(parameters, "_type"),
+          DavinciDataExportRequest.splitTypeFilters(texts(parameters, "_typeFilter")), access::covers);
+      if (!uncovered.isEmpty()) {
+        throw ProviderAccessOwner.insufficientScope("The scopes of the access token do not cover these types: "
+            + String.join(", ", uncovered) + ". A type is covered by a system scope of the type or of * with the letter r");
+      }
+      defaultTypes = access.coveredTypes(DavinciDataExportRequest.ALL_TYPES);
+      if (defaultTypes.isEmpty()) {
+        throw ProviderAccessOwner.insufficientScope("The scopes of the access token cover no resource type of this "
+            + "export. A type is covered by a system scope of the type or of * with the letter r");
+      }
+    }
+
     DavinciDataExportJobParameters jobParameters = new DavinciDataExportJobParameters();
+    jobParameters.setOwner(access == null ? null : access.owner());
     String exportType = text(parameters, "exportType");
     if (exportType == null || !EXPORT_TYPES.contains(exportType)) {
       throw new InvalidRequestException("exportType: " + (exportType == null ? "the parameter is required" : "'"
@@ -180,7 +219,7 @@ public class DavinciDataExportProvider {
 
     jobParameters.setPatients(patients(parameters, serverBase));
 
-    List<String> resourceTypes = DavinciDataExportRequest.resourceTypes(texts(parameters, "_type"));
+    List<String> resourceTypes = DavinciDataExportRequest.resourceTypes(texts(parameters, "_type"), defaultTypes);
     jobParameters.setResourceTypes(resourceTypes);
     List<String> typeFilters = DavinciDataExportRequest.splitTypeFilters(texts(parameters, "_typeFilter"));
     for (String query : typeFilters) {

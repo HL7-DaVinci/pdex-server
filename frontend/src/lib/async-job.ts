@@ -1,7 +1,11 @@
 import type { Parameters } from "fhir/r4";
 import { type FhirError, fhirRequest } from "@/hooks/use-fhir-api";
 
-/** A FHIR async job (Bulk Data pattern), kept in sessionStorage for each server. */
+/**
+ * A FHIR async job (Bulk Data pattern), kept in sessionStorage. It is listed only
+ * for the server and the requester that started it, as its summary can name
+ * members of one organization.
+ */
 export interface StoredJob {
   id: string;
   kind: "provider-member-match" | "davinci-data-export";
@@ -10,6 +14,8 @@ export interface StoredJob {
   startedAt?: string;
   /** A short text of the request, for the job list. */
   summary?: string;
+  /** `MatchRequester.key` of the session. A job with none belongs to the empty requester. */
+  requester?: string;
 }
 
 export interface ManifestFile {
@@ -176,7 +182,8 @@ function writeJobs(serverUrl: string, jobs: StoredJob[]): void {
   sessionStorage.setItem(JOBS_STORAGE_KEY, JSON.stringify(record));
 }
 
-export function listJobs(serverUrl: string): StoredJob[] {
+// Holds the jobs of each requester, so that a write does not delete those of another
+function storedJobs(serverUrl: string): StoredJob[] {
   const jobs: unknown = readJobs()[serverUrl];
   return Array.isArray(jobs)
     ? jobs.filter(
@@ -188,17 +195,27 @@ export function listJobs(serverUrl: string): StoredJob[] {
     : [];
 }
 
-export function saveJob(serverUrl: string, job: StoredJob): void {
+export function listJobs(serverUrl: string, requester: string): StoredJob[] {
+  return storedJobs(serverUrl).filter(
+    (job) => (job.requester ?? "") === requester,
+  );
+}
+
+export function saveJob(
+  serverUrl: string,
+  requester: string,
+  job: StoredJob,
+): void {
   writeJobs(serverUrl, [
-    ...listJobs(serverUrl).filter((stored) => stored.id !== job.id),
-    job,
+    ...storedJobs(serverUrl).filter((stored) => stored.id !== job.id),
+    { ...job, requester },
   ]);
 }
 
 export function removeJob(serverUrl: string, id: string): void {
   writeJobs(
     serverUrl,
-    listJobs(serverUrl).filter((stored) => stored.id !== id),
+    storedJobs(serverUrl).filter((stored) => stored.id !== id),
   );
 }
 

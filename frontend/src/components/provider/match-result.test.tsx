@@ -318,4 +318,65 @@ describe("MatchResult", () => {
     expect(within(card).getByText("MatchedMembers")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it("shows the issues of the error file under the result files", async () => {
+    fetchMock.mockImplementation(async (url: string) =>
+      url.endsWith("/errors")
+        ? new Response(
+            JSON.stringify({
+              resourceType: "OperationOutcome",
+              issue: [
+                {
+                  severity: "information",
+                  code: "not-found",
+                  diagnostics: "MemberBundle 1: no match",
+                },
+              ],
+            }),
+          )
+        : new Response(example("Group-example-provider-matched-group")),
+    );
+    renderResult({
+      ...manifest([{ type: "Group", url: `${server}/Binary/groups` }]),
+      error: [{ type: "OperationOutcome", url: `${server}/Binary/errors` }],
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "Issues in the error file" }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText("MemberBundle 1: no match"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("not-found")).toBeInTheDocument();
+  });
+
+  it("shows the issues also when the manifest has no Group or Parameters file", async () => {
+    fetchMock.mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          resourceType: "OperationOutcome",
+          issue: [{ severity: "error", code: "invalid", diagnostics: "Why" }],
+        }),
+      ),
+    );
+    renderResult({
+      ...manifest([]),
+      error: [{ type: "OperationOutcome", url: `${server}/Binary/errors` }],
+    });
+
+    expect(
+      screen.getByText("No Group or Parameters file in the manifest"),
+    ).toBeInTheDocument();
+    expect(await screen.findByText("Why")).toBeInTheDocument();
+  });
+
+  it("shows no issues section for a manifest with no error file", async () => {
+    fetchMock.mockResolvedValue(
+      new Response(example("Group-example-provider-matched-group")),
+    );
+    renderResult(manifest([{ type: "Group", url: `${server}/Binary/groups` }]));
+    await screen.findAllByRole("table");
+
+    expect(screen.queryByText("Issues in the error file")).toBeNull();
+  });
 });

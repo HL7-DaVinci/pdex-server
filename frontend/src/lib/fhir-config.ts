@@ -21,6 +21,8 @@ interface AppConfig {
   login?: {
     /** True when this server lists its Practitioners and Patients for the sign-in. */
     people?: boolean;
+    /** True when this server gives the access token of the session to the page. */
+    tokenView?: boolean;
   };
 }
 

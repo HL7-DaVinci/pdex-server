@@ -164,8 +164,10 @@ describe("Group page", () => {
     renderPage("a/b c");
 
     expect(await screen.findByRole("alert")).toBeInTheDocument();
-    const url = vi.mocked(fetch).mock.calls[0][0] as string;
-    expect(url).toMatch(/\/Group\/a%2Fb%20c$/);
+    const urls = vi.mocked(fetch).mock.calls.map(([url]) => String(url));
+    expect(urls.find((url) => url.includes("/Group/"))).toMatch(
+      /\/Group\/a%2Fb%20c$/,
+    );
   });
   it("shows the step of the URL and changes it with the step bar", async () => {
     renderPage(matched.id);
@@ -183,7 +185,9 @@ describe("Group page", () => {
     ).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: /^3 Results/ }));
-    expect(await screen.findByText("No jobs in this tab")).toBeVisible();
+    expect(
+      await screen.findByText("No jobs of this requester in this tab"),
+    ).toBeVisible();
   });
 
   it("lists the Patient members of the Group on the Export step", async () => {
@@ -227,7 +231,7 @@ describe("Group page", () => {
         { name: "_type", valueString: "Condition" },
       ],
     });
-    const [job] = listJobs(server);
+    const [job] = listJobs(server, "");
     expect(job).toMatchObject({
       kind: "davinci-data-export",
       requestUrl: exportUrl,
@@ -246,7 +250,7 @@ describe("Group page", () => {
     );
     fireEvent.click(await screen.findByRole("button", { name: "Send" }));
     expect(await screen.findByText("Kick-off answer: 400")).toBeVisible();
-    expect(listJobs(server)).toEqual([]);
+    expect(listJobs(server, "")).toEqual([]);
     expect(router.get()).toEqual({ step: "export" });
   });
 
@@ -267,7 +271,7 @@ describe("Group page", () => {
           "2026-12-15T12:00:00.000Z",
         ],
       ] as const) {
-        saveJob(server, {
+        saveJob(server, "", {
           id,
           kind,
           statusUrl: `${server}/status/${id}`,
@@ -308,14 +312,74 @@ describe("Group page", () => {
       renderPage(matched.id);
       fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
 
-      expect(await screen.findByText("No jobs in this tab")).toBeVisible();
       expect(
-        listJobs(server)
+        await screen.findByText("No jobs of this requester in this tab"),
+      ).toBeVisible();
+      expect(
+        listJobs(server, "")
           .map((job) => job.id)
           .sort(),
       ).toEqual(["match", "other"]);
       expect(router.get()).toEqual({ step: "results" });
     });
+  });
+
+  it("waits for the requester before it lists the jobs, and keeps the job of the URL", async () => {
+    for (const [id, startedAt] of [
+      ["older", "2026-12-15T10:00:00.000Z"],
+      ["newer", "2026-12-15T11:00:00.000Z"],
+    ]) {
+      saveJob(server, "org-a", {
+        id,
+        kind: "davinci-data-export",
+        statusUrl: `${server}/status/${id}`,
+        requestUrl: exportUrl,
+        startedAt,
+      });
+    }
+    const otherFetch = vi.mocked(fetch).getMockImplementation();
+    let answerStatus = (_response: Response) => {};
+    vi.mocked(fetch).mockImplementation(async (url, init) =>
+      String(url).startsWith("/auth/status")
+        ? new Promise<Response>((done) => {
+            answerStatus = done;
+          })
+        : (otherFetch as typeof fetch)(url, init),
+    );
+    router.set({ step: "results", job: "older" });
+    renderPage(matched.id);
+    expect(screen.getByText("Loading...")).toBeVisible();
+
+    answerStatus(
+      new Response(
+        JSON.stringify({
+          signedIn: true,
+          hl7B2b: { organization_id: "org-a" },
+        }),
+      ),
+    );
+
+    expect(await screen.findByText(`${server}/status/older`)).toBeVisible();
+    expect(router.get()).toEqual({ step: "results", job: "older" });
+  });
+
+  it("does not wait for the people list", async () => {
+    const config = window.APP_CONFIG;
+    window.APP_CONFIG = { ...config, login: { people: true } };
+    const otherFetch = vi.mocked(fetch).getMockImplementation();
+    vi.mocked(fetch).mockImplementation(async (url, init) =>
+      String(url).startsWith("/auth/status")
+        ? new Response(JSON.stringify({ signedIn: false }))
+        : String(url) === "/auth/people"
+          ? new Promise<Response>(() => {})
+          : (otherFetch as typeof fetch)(url, init),
+    );
+    renderPage(matched.id);
+
+    expect(
+      await screen.findByRole("heading", { name: `Group/${matched.id}` }),
+    ).toBeVisible();
+    window.APP_CONFIG = config;
   });
 
   it("keeps a step and a job of the URL and drops other values", () => {

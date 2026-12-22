@@ -30,4 +30,9 @@ public class ProviderMemberMatchJobParameters implements IModelJson {
   @JsonProperty
   private String serverBase;
 
+  /** The owner value of the request, or null for a request with no claims. */
+  @Getter @Setter
+  @JsonProperty
+  private String owner;
+
 }

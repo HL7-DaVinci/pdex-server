@@ -42,8 +42,10 @@ import java.util.Collection;
 import java.util.Date;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 import net.minidev.json.JSONObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -55,8 +57,9 @@ import org.springframework.stereotype.Component;
 /**
  * Reads and checks the signed UDAP metadata of a FHIR server, registers this app at each sign-in start, and signs
  * the two JWTs of a UDAP sign-in: the software statement of the registration and the client assertion of the
- * token call. The key and the certificate chain come from the bean udapCertificate of auth-udap. With no such
- * bean, the app offers no UDAP sign-in.
+ * token call. The B2B client does the same for a client_credentials token, with the second URI name of the
+ * certificate as its client URI. The key and the certificate chain come from the bean udapCertificate of
+ * auth-udap. With no such bean, the app offers no UDAP sign-in.
  */
 @Component
 public class UdapClient {
@@ -72,12 +75,18 @@ public class UdapClient {
 	private static final List<String> ENDPOINT_NAMES =
 			List.of("authorization_endpoint", "token_endpoint", "registration_endpoint");
 
+	// A client_credentials client never sends a browser to the authorization endpoint.
+	private static final List<String> B2B_ENDPOINT_NAMES = List.of("token_endpoint", "registration_endpoint");
+
 	private static final String CLAIMS_REASON = "The iss of the signed UDAP metadata is not a URI of its certificate,"
 			+ " sub is not iss, or exp is not in the future";
 
 	private static final String CANNOT_SIGN = "The certificate of this app cannot sign";
 
-	/** A failed check, or a certificate that cannot sign. The message is a fixed reason with no value of a document. */
+	/**
+	 * A failed check, or a certificate that cannot sign. The message is a fixed reason with no value of a document,
+	 * except that a refused B2B registration also gives the error and the error_description of the answer.
+	 */
 	public static final class RefusedException extends RuntimeException {
 		private static final long serialVersionUID = 1L;
 
@@ -86,7 +95,7 @@ public class UdapClient {
 		}
 	}
 
-	/** The three endpoints of the signed metadata, as published. */
+	/** The three endpoints of the signed metadata, as published. authorization is null for the B2B client. */
 	public record Endpoints(String authorization, String token, String registration) {}
 
 	/**
@@ -102,18 +111,21 @@ public class UdapClient {
 	private final String contact;
 	private final String logoUri;
 	private final String configuredScope;
+	private final String configuredB2bScope;
 
 	public UdapClient(LoginClients clients, ObjectProvider<KeyStore.PrivateKeyEntry> certificate,
 			@Value("${app.login.udap.client-name:}") String clientName,
 			@Value("${app.login.udap.contact:}") String contact,
 			@Value("${app.login.udap.logo-uri:}") String logoUri,
-			@Value("${app.login.udap.scope:}") String configuredScope) {
+			@Value("${app.login.udap.scope:}") String configuredScope,
+			@Value("${app.login.udap.b2b-scope:}") String configuredB2bScope) {
 		this.clients = clients;
 		this.certificate = certificate;
 		this.clientName = clientName;
 		this.contact = contact;
 		this.logoUri = logoUri;
 		this.configuredScope = configuredScope;
+		this.configuredB2bScope = configuredB2bScope;
 	}
 
 	/**
@@ -133,6 +145,41 @@ public class UdapClient {
 	 *     a leaf certificate of this app that clientUri refuses, or a failed check
 	 */
 	public Optional<Offer> offer(LoginClients.Target target) {
+		return metadata(target).map(document -> offer(target, document));
+	}
+
+	/** The patient sign-in for the metadata that metadata gave. Throws as offer(target) does. */
+	public Offer offer(LoginClients.Target target, JSONObject document) {
+		String clientUri = clientUri();
+		return new Offer(checkMetadata(document, expectedIssuer(target)), clientUri, scopes(document));
+	}
+
+	/**
+	 * The B2B token path, with the checks of offer for the client_credentials grant. Throws as metadata and
+	 * b2bOffer(target, document) do.
+	 */
+	public Optional<Offer> b2bOffer(LoginClients.Target target) {
+		return metadata(target).map(document -> b2bOffer(target, document));
+	}
+
+	/**
+	 * The B2B token path for the metadata that metadata gave. It needs no authorization endpoint.
+	 *
+	 * @throws RefusedException with a fixed reason for a leaf certificate that b2bClientUri refuses, or a failed check
+	 */
+	public Offer b2bOffer(LoginClients.Target target, JSONObject document) {
+		String clientUri = b2bClientUri();
+		return new Offer(checkMetadata(document, expectedIssuer(target), GrantType.CLIENT_CREDENTIALS), clientUri,
+				scopes(document));
+	}
+
+	/**
+	 * The JSON object of {discoveryBase}/.well-known/udap, read with no credentials.
+	 *
+	 * @return empty when the app has no certificate, or when the server answers 404 or 204 or gives no answer
+	 * @throws RefusedException with a fixed reason for another status than 200 or a body that is not a JSON object
+	 */
+	public Optional<JSONObject> metadata(LoginClients.Target target) {
 		if (certificate().isEmpty()) {
 			return Optional.empty();
 		}
@@ -155,9 +202,11 @@ public class UdapClient {
 		if (document == null) {
 			throw new RefusedException("The UDAP metadata of the server is not a JSON object");
 		}
-		String clientUri = clientUri();
-		String expectedIssuer = target.kind() == LoginClients.Kind.OWN ? null : target.fhirBase().toString();
-		return Optional.of(new Offer(checkMetadata(document, expectedIssuer), clientUri, scopes(document)));
+		return Optional.of(document);
+	}
+
+	private static String expectedIssuer(LoginClients.Target target) {
+		return target.kind() == LoginClients.Kind.OWN ? null : target.fhirBase().toString();
 	}
 
 	/**
@@ -176,20 +225,8 @@ public class UdapClient {
 		URI endpoint = URI.create(registration);
 		ClientMetadata metadata = new ClientMetadata();
 		metadata.setCustomField("udap", "1");
-		HTTPRequest request = new ClientRegistrationRequest(endpoint, metadata,
-				softwareStatement(clientUri(), registration, redirectUri, registrationScope(offer.scopes(), scope)), null)
-				.toHTTPRequest();
-		HTTPResponse response;
-		try {
-			response = clients.send(target.kind(), request);
-		} catch (IOException e) {
-			// A cause message can hold the full request URL, so the log gives only the host, the port, and the class
-			// of the cause.
-			log.warn("The registration call to {}://{}{} failed: {}", endpoint.getScheme(), endpoint.getHost(),
-					endpoint.getPort() < 0 ? "" : ":" + endpoint.getPort(),
-					NestedExceptionUtils.getMostSpecificCause(e).getClass().getName());
-			throw new RefusedException("The registration call failed");
-		}
+		HTTPResponse response = sendRegistration(target, endpoint, metadata,
+				softwareStatement(clientUri(), registration, redirectUri, registrationScope(offer.scopes(), scope)));
 		JSONObject answer = jsonObject(response);
 		if (response.getStatusCode() != 200 && response.getStatusCode() != 201) {
 			Object error = answer == null ? null : answer.get("error");
@@ -208,6 +245,65 @@ public class UdapClient {
 					+ " this sign-in");
 		}
 		return clientId;
+	}
+
+	/**
+	 * Registers the B2B client with a signed software statement for the client_credentials grant, before each token
+	 * request. The statement has no redirect URI and no response type, and the answer is not checked for them.
+	 *
+	 * @param tokenScope the scope of the token request
+	 * @return the client_id of the answer
+	 * @throws RefusedException for a failed call, an error answer (with its error and error_description), an answer
+	 *     with no client_id, an empty grant_types, or a certificate that cannot sign
+	 */
+	public String registerB2b(LoginClients.Target target, Offer offer, String tokenScope) {
+		String registration = offer.endpoints().registration();
+		URI endpoint = URI.create(registration);
+		ClientMetadata metadata = new ClientMetadata();
+		metadata.setCustomField("udap", "1");
+		HTTPResponse response = sendRegistration(target, endpoint, metadata, softwareStatement(offer.clientUri(),
+				registration, null, b2bRegistrationScope(offer.scopes(), tokenScope)));
+		JSONObject answer = jsonObject(response);
+		if (response.getStatusCode() != 200 && response.getStatusCode() != 201) {
+			throw new RefusedException("The registration endpoint answered with an error" + LoginController.errorDetail(
+					answer == null ? null : answer.get("error"), answer == null ? null : answer.get("error_description")));
+		}
+		if (!(answer != null && answer.get("client_id") instanceof String clientId) || clientId.isBlank()) {
+			throw new RefusedException("The registration answer has no client_id");
+		}
+		if (answer.get("grant_types") instanceof List<?> grants && grants.isEmpty()) {
+			throw new RefusedException("The registration answer has an empty grant_types, so the registration is cancelled");
+		}
+		return clientId;
+	}
+
+	private HTTPResponse sendRegistration(LoginClients.Target target, URI endpoint, ClientMetadata metadata,
+			SignedJWT statement) {
+		HTTPRequest request = new ClientRegistrationRequest(endpoint, metadata, statement, null).toHTTPRequest();
+		try {
+			return clients.send(target.kind(), request);
+		} catch (IOException e) {
+			// A cause message can hold the full request URL, so the log gives only the host, the port, and the class
+			// of the cause.
+			log.warn("The registration call to {}://{}{} failed: {}", endpoint.getScheme(), endpoint.getHost(),
+					endpoint.getPort() < 0 ? "" : ":" + endpoint.getPort(),
+					NestedExceptionUtils.getMostSpecificCause(e).getClass().getName());
+			throw new RefusedException("The registration call failed");
+		}
+	}
+
+	/**
+	 * The scope of the B2B software statement is app.login.udap.b2b-scope when it is not blank, else the
+	 * scopesSupported values that start with system/, else (with none of them) the token scope.
+	 */
+	String b2bRegistrationScope(List<String> scopesSupported, String tokenScope) {
+		if (!configuredB2bScope.isBlank()) {
+			return configuredB2bScope.trim();
+		}
+		String system = scopesSupported == null ? "" : scopesSupported.stream()
+				.filter(value -> value.startsWith("system/"))
+				.collect(Collectors.joining(" "));
+		return system.isEmpty() ? tokenScope.trim() : system;
 	}
 
 	/**
@@ -249,6 +345,30 @@ public class UdapClient {
 		return uri;
 	}
 
+	/**
+	 * The B2B client URI is the iss and the sub of the B2B software statement.
+	 *
+	 * @return the second URI subject alternative name of the leaf certificate
+	 * @throws IllegalStateException when the app has no certificate
+	 * @throws RefusedException for a leaf certificate outside its validity period or with no second URI subject
+	 *     alternative name
+	 */
+	public String b2bClientUri() {
+		X509Certificate leaf = (X509Certificate) entry().getCertificate();
+		try {
+			leaf.checkValidity();
+		} catch (CertificateException e) {
+			throw new RefusedException("The certificate of this app is outside its validity period");
+		}
+		List<String> uris = uris(leaf);
+		if (uris.size() < 2) {
+			throw new RefusedException("The certificate of this app has no second URI subject alternative name for the"
+					+ " B2B client. Delete a fetched certificate so that the server fetches it again, or give a certificate"
+					+ " file with a second URI name.");
+		}
+		return uris.get(1);
+	}
+
 	/** @return the first URI subject alternative name, byte for byte as the certificate has it, or null */
 	static String firstUri(X509Certificate leaf) {
 		List<String> uris = uris(leaf);
@@ -266,6 +386,16 @@ public class UdapClient {
 	 * @throws RefusedException with a fixed reason that names the failed check
 	 */
 	static Endpoints checkMetadata(JSONObject document, String expectedIssuer) {
+		return checkMetadata(document, expectedIssuer, GrantType.AUTHORIZATION_CODE);
+	}
+
+	/**
+	 * The checks of checkMetadata for one grant. For client_credentials the authorization endpoint is not checked,
+	 * grant_types_supported must hold client_credentials, and authorization is null in the result.
+	 */
+	static Endpoints checkMetadata(JSONObject document, String expectedIssuer, GrantType grant) {
+		boolean b2b = GrantType.CLIENT_CREDENTIALS.equals(grant);
+		List<String> endpointNames = b2b ? B2B_ENDPOINT_NAMES : ENDPOINT_NAMES;
 		SignedJWT signed;
 		try {
 			signed = document.get("signed_metadata") instanceof String text ? SignedJWT.parse(text) : null;
@@ -306,7 +436,7 @@ public class UdapClient {
 			throw new RefusedException("The iss of the signed UDAP metadata is not the base URL of the FHIR server");
 		}
 
-		for (String name : ENDPOINT_NAMES) {
+		for (String name : endpointNames) {
 			Object plain = document.get(name);
 			if (!(plain instanceof String) || !plain.equals(claims.getClaim(name))) {
 				throw new RefusedException("An endpoint of the UDAP metadata differs from its signed value");
@@ -315,15 +445,15 @@ public class UdapClient {
 
 		Object grants = document.get("grant_types_supported");
 		if (document.containsKey("grant_types_supported")
-				&& !(grants instanceof List<?> list && list.contains("authorization_code"))) {
-			throw new RefusedException("The grant_types_supported of the UDAP metadata does not hold authorization_code");
+				&& !(grants instanceof List<?> list && list.contains(grant.getValue()))) {
+			throw new RefusedException("The grant_types_supported of the UDAP metadata does not hold " + grant.getValue());
 		}
 
-		Endpoints endpoints = new Endpoints((String) claims.getClaim("authorization_endpoint"),
+		Endpoints endpoints = new Endpoints(b2b ? null : (String) claims.getClaim("authorization_endpoint"),
 				(String) claims.getClaim("token_endpoint"), (String) claims.getClaim("registration_endpoint"));
 		try {
-			for (String endpoint : List.of(endpoints.authorization(), endpoints.token(), endpoints.registration())) {
-				LoginClients.requireHttp(URI.create(endpoint));
+			for (String name : endpointNames) {
+				LoginClients.requireHttp(URI.create((String) claims.getClaim(name)));
 			}
 		} catch (IllegalArgumentException e) {
 			throw new RefusedException("A signed endpoint of the UDAP metadata is not an https URL,"
@@ -336,6 +466,8 @@ public class UdapClient {
 	 * The software statement of a registration. The header has the full certificate chain in x5c, leaf first.
 	 *
 	 * @param registrationEndpoint the signed registration_endpoint as published, which is the aud value
+	 * @param redirectUri the redirect URI of the authorization_code client, or null for the client_credentials
+	 *     client, whose statement has no redirect_uris and no response_types
 	 * @throws IllegalStateException when the app has no certificate
 	 * @throws RefusedException when the certificate cannot sign, or when app.login.udap.logo-uri is not a valid URI
 	 */
@@ -343,15 +475,19 @@ public class UdapClient {
 		KeyStore.PrivateKeyEntry entry = entry();
 		ClientMetadata metadata = new ClientMetadata();
 		metadata.setName(clientName);
-		metadata.setRedirectionURIs(Set.of(redirectUri));
 		metadata.setEmailContacts(List.of(contact));
 		try {
 			metadata.setLogoURI(URI.create(logoUri));
 		} catch (IllegalArgumentException e) {
 			throw new RefusedException("app.login.udap.logo-uri is not a valid URI");
 		}
-		metadata.setGrantTypes(Set.of(GrantType.AUTHORIZATION_CODE));
-		metadata.setResponseTypes(Set.of(ResponseType.CODE));
+		if (redirectUri == null) {
+			metadata.setGrantTypes(Set.of(GrantType.CLIENT_CREDENTIALS));
+		} else {
+			metadata.setRedirectionURIs(Set.of(redirectUri));
+			metadata.setGrantTypes(Set.of(GrantType.AUTHORIZATION_CODE));
+			metadata.setResponseTypes(Set.of(ResponseType.CODE));
+		}
 		metadata.setTokenEndpointAuthMethod(ClientAuthenticationMethod.PRIVATE_KEY_JWT);
 		metadata.setScope(Scope.parse(scope));
 		Instant issuedAt = now();
@@ -393,6 +529,36 @@ public class UdapClient {
 		} catch (JOSEException e) {
 			throw new RefusedException(CANNOT_SIGN);
 		}
+	}
+
+	/**
+	 * The client assertion of a B2B token request. A non-null hl7B2b goes into the claim extensions as the value of
+	 * hl7-b2b with no change and no check, so that a tester can send an object with a missing or wrong member. A
+	 * null hl7B2b gives the assertion of assertion, with no extensions claim.
+	 *
+	 * @throws IllegalStateException when the app has no certificate
+	 * @throws RefusedException when the certificate cannot sign
+	 */
+	public PrivateKeyJWT b2bAssertion(String clientId, String tokenEndpoint, Map<String, Object> hl7B2b) {
+		if (hl7B2b == null) {
+			return assertion(clientId, tokenEndpoint);
+		}
+		KeyStore.PrivateKeyEntry entry = entry();
+		Instant issuedAt = now();
+		JWTClaimsSet claims = new JWTClaimsSet.Builder(
+				new JWTAuthenticationClaimsSet(new ClientID(clientId), List.of(new Audience(tokenEndpoint)),
+						Date.from(issuedAt.plusSeconds(LIFETIME_SECONDS)), null, Date.from(issuedAt), new JWTID())
+						.toJWTClaimsSet())
+				.claim("extensions", Map.of("hl7-b2b", hl7B2b))
+				.build();
+		SignedJWT signed = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).x509CertChain(x5c(entry)).build(),
+				claims);
+		try {
+			signed.sign(new RSASSASigner(rsaKey(entry)));
+		} catch (JOSEException e) {
+			throw new RefusedException(CANNOT_SIGN);
+		}
+		return new PrivateKeyJWT(signed);
 	}
 
 	private static List<String> scopes(JSONObject document) {

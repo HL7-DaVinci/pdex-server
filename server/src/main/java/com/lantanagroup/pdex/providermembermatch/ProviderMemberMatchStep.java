@@ -1,6 +1,5 @@
 package com.lantanagroup.pdex.providermembermatch;
 
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
@@ -8,11 +7,13 @@ import java.util.stream.Stream;
 import javax.annotation.Nonnull;
 
 import org.hl7.fhir.instance.model.api.IIdType;
-import org.hl7.fhir.r4.model.Binary;
 import org.hl7.fhir.r4.model.Consent;
 import org.hl7.fhir.r4.model.Coverage;
 import org.hl7.fhir.r4.model.Group;
 import org.hl7.fhir.r4.model.Identifier;
+import org.hl7.fhir.r4.model.OperationOutcome;
+import org.hl7.fhir.r4.model.OperationOutcome.IssueSeverity;
+import org.hl7.fhir.r4.model.OperationOutcome.IssueType;
 import org.hl7.fhir.r4.model.Parameters;
 import org.hl7.fhir.r4.model.Parameters.ParametersParameterComponent;
 import org.hl7.fhir.r4.model.Patient;
@@ -20,9 +21,13 @@ import org.hl7.fhir.r4.model.Reference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
 
+import com.lantanagroup.pdex.common.NdjsonFile;
+import com.lantanagroup.pdex.common.ProviderAccessOwner;
 import com.lantanagroup.pdex.providermembermatch.ProviderMatchGroups.Evaluated;
+import com.lantanagroup.pdex.providermembermatch.ProviderMemberEvaluator.Bucket;
 import com.lantanagroup.pdex.providermembermatch.ProviderMemberEvaluator.Outcome;
 
 import ca.uhn.fhir.batch2.api.IFirstJobStepWorker;
@@ -35,7 +40,6 @@ import ca.uhn.fhir.batch2.api.VoidModel;
 import ca.uhn.fhir.batch2.jobs.export.models.BulkExportBinaryFileId;
 import ca.uhn.fhir.context.FhirContext;
 import ca.uhn.fhir.jpa.api.dao.DaoRegistry;
-import ca.uhn.fhir.rest.api.Constants;
 import ca.uhn.fhir.rest.api.server.SystemRequestDetails;
 import ca.uhn.fhir.rest.server.exceptions.ResourceNotFoundException;
 
@@ -43,7 +47,13 @@ public class ProviderMemberMatchStep implements IFirstJobStepWorker<ProviderMemb
 
   private static final String NPI_SYSTEM = "http://hl7.org/fhir/sid/us-npi";
 
+  private static final String NO_PAYER = "no member names a payer Organization of this server";
+
   private static final Logger logger = LoggerFactory.getLogger(ProviderMemberMatchStep.class);
+
+  // Spring sets the value. The initial value is for a step that a unit test makes with new.
+  @Value("${app.provider-match.reasons.enabled:true}")
+  private boolean reasonsEnabled = true;
 
   @Autowired
   private FhirContext fhirContext;
@@ -88,14 +98,15 @@ public class ProviderMemberMatchStep implements IFirstJobStepWorker<ProviderMemb
       }
       payer = new Reference(payerOrganization);
     } else {
-      logger.info("Provider member match job {}: no member names a payer Organization of this server",
-          theStepExecutionDetails.getInstance().getInstanceId());
+      logger.info("Provider member match job {}: {}", theStepExecutionDetails.getInstance().getInstanceId(), NO_PAYER);
     }
 
     List<Evaluated> evaluated = new ArrayList<>();
+    List<OperationOutcome> reasons = new ArrayList<>();
     Identifier requester = null;
     int memberNumber = 0;
-    for (ParametersParameterComponent memberBundle : request.getParameter()) {
+    for (int index = 0; index < request.getParameter().size(); index++) {
+      ParametersParameterComponent memberBundle = request.getParameter().get(index);
       if (!"MemberBundle".equals(memberBundle.getName())) {
         continue;
       }
@@ -112,12 +123,16 @@ public class ProviderMemberMatchStep implements IFirstJobStepWorker<ProviderMemb
 
       Outcome outcome;
       try {
-        outcome = evaluator == null ? Outcome.notMatched() : evaluator.evaluate(patient, coverage, attestation);
+        outcome = evaluator == null ? Outcome.notMatched(IssueType.NOTFOUND, NO_PAYER)
+            : evaluator.evaluate(patient, coverage, attestation);
       } catch (RuntimeException e) {
         throw failure("MemberBundle[" + memberNumber + "] (member id "
             + ProviderMemberEvaluator.memberIdOf(coverage) + ")", e);
       }
       evaluated.add(new Evaluated(patient, outcome));
+      if (outcome.bucket() == Bucket.NOT_MATCHED) {
+        reasons.add(reason(outcome, reasonSubject(memberNumber, coverage), index));
+      }
     }
 
     // A cancelled or removed job gets no result. Returning without output ends the step with no retry.
@@ -127,8 +142,9 @@ public class ProviderMemberMatchStep implements IFirstJobStepWorker<ProviderMemb
       return RunOutcome.SUCCESS;
     }
 
-    List<Group> groups = ProviderMatchGroups.build(
-        evaluated, requester, payer, jobParameters.getRequestDate());
+    String owner = jobParameters.getOwner();
+    List<Group> groups = ProviderMatchGroups.build(evaluated, requester, payer, jobParameters.getRequestDate(),
+        owner == null ? null : ProviderAccessOwner.identifier(owner));
 
     StringBuilder ndjson = new StringBuilder();
     for (Group group : groups) {
@@ -141,12 +157,34 @@ public class ProviderMemberMatchStep implements IFirstJobStepWorker<ProviderMemb
 
     logger.info("Provider member match processed {} member(s) into {} Group(s)", evaluated.size(), groups.size());
 
-    // Both files are stored before the first accept, so a store failure leaves no accepted file.
-    BulkExportBinaryFileId groupFile = storeNdjson("Group", ndjson.toString(), requestDetails);
-    BulkExportBinaryFileId parametersFile = storeNdjson("Parameters", parametersNdjson, requestDetails);
-    theDataSink.accept(groupFile);
-    theDataSink.accept(parametersFile);
+    // Each file is stored before the first accept, so a store failure leaves no accepted file.
+    List<BulkExportBinaryFileId> files = new ArrayList<>();
+    files.add(storeNdjson("Group", ndjson.toString(), owner, requestDetails));
+    files.add(storeNdjson("Parameters", parametersNdjson, owner, requestDetails));
+    if (reasonsEnabled && !reasons.isEmpty()) {
+      StringBuilder reasonsNdjson = new StringBuilder();
+      for (OperationOutcome reason : reasons) {
+        reasonsNdjson.append(fhirContext.newJsonParser().encodeResourceToString(reason)).append("\n");
+      }
+      files.add(storeNdjson("OperationOutcome", reasonsNdjson.toString(), owner, requestDetails));
+    }
+    files.forEach(theDataSink::accept);
     return RunOutcome.SUCCESS;
+  }
+
+  // A tester reads the expression as a zero-based FHIRPath index, so the one-based member number has no brackets.
+  private static String reasonSubject(int memberNumber, Coverage coverage) {
+    return "MemberBundle " + memberNumber + " (member id " + ProviderMemberEvaluator.memberIdOf(coverage) + ")";
+  }
+
+  private static OperationOutcome reason(Outcome outcome, String subject, int parameterIndex) {
+    OperationOutcome reason = new OperationOutcome();
+    reason.addIssue()
+        .setSeverity(IssueSeverity.INFORMATION)
+        .setCode(outcome.code())
+        .setDiagnostics(subject + ": " + outcome.reason())
+        .addExpression("Parameters.parameter[" + parameterIndex + "]");
+    return reason;
   }
 
   // A JobExecutionFailedException fails the job at once. Batch2 retries the step for any other exception.
@@ -154,15 +192,15 @@ public class ProviderMemberMatchStep implements IFirstJobStepWorker<ProviderMemb
     return new JobExecutionFailedException(subject + ": " + e.getClass().getSimpleName() + ": " + e.getMessage(), e);
   }
 
-  private BulkExportBinaryFileId storeNdjson(String resourceType, String ndjson, SystemRequestDetails requestDetails) {
-    Binary binary = new Binary();
-    binary.setContentType(Constants.CT_FHIR_NDJSON);
-    binary.setContent(ndjson.getBytes(StandardCharsets.UTF_8));
-    IIdType binaryId = daoRegistry.getResourceDao(Binary.class).create(binary, requestDetails).getId();
+  private BulkExportBinaryFileId storeNdjson(String resourceType, String ndjson, String owner,
+      SystemRequestDetails requestDetails) {
+    // The Group and Parameters files hold result Groups, and the OperationOutcome file tells why a member is in the
+    // not matched Group, so a token must cover Group to read each of them.
+    String binaryId = NdjsonFile.store(daoRegistry, ndjson, owner, "Group", requestDetails);
 
     BulkExportBinaryFileId fileId = new BulkExportBinaryFileId();
     fileId.setResourceType(resourceType);
-    fileId.setBinaryId(binaryId.toUnqualifiedVersionless().getValue());
+    fileId.setBinaryId(binaryId);
     return fileId;
   }
 

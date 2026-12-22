@@ -1,0 +1,11 @@
+{
+  "resourceType": "PractitionerRole",
+  "id": "practitioner-role-2",
+  "active": true,
+  "practitioner": {
+    "reference": "Practitioner/practitioner-2"
+  },
+  "organization": {
+    "reference": "Organization/provider-b"
+  }
+}

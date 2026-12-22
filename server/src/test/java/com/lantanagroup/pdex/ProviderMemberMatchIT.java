@@ -31,6 +31,7 @@ import org.hl7.fhir.r4.model.Group;
 import org.hl7.fhir.r4.model.Identifier;
 import org.hl7.fhir.r4.model.Patient;
 import org.hl7.fhir.r4.model.Reference;
+import org.hl7.fhir.r4.model.OperationOutcome;
 import org.hl7.fhir.r4.model.Parameters;
 import org.hl7.fhir.r4.model.Parameters.ParametersParameterComponent;
 import org.junit.jupiter.api.BeforeEach;
@@ -340,6 +341,44 @@ class ProviderMemberMatchIT {
   }
 
   @Test
+  void errorFileGivesTheReasonOfEachNotMatchedMember() throws Exception {
+    String manifest = runJob(fixture());
+    JsonNode error = objectMapper.readTree(manifest).get("error");
+    assertEquals(1, error.size(), manifest);
+    assertEquals("OperationOutcome", error.get(0).get("type").asText());
+    List<OperationOutcome.OperationOutcomeIssueComponent> issues = ndjsonOf(manifest, "OperationOutcome").strip().lines()
+        .map(line -> ((OperationOutcome) ctx.newJsonParser().parseResource(line)).getIssueFirstRep()).toList();
+    assertEquals(2, issues.size());
+    assertEquals(OperationOutcome.IssueType.BUSINESSRULE, issues.get(0).getCode());
+    assertEquals("MemberBundle 3 (member id LHP-427905): no NPI in common with the treatment relationship list",
+        issues.get(0).getDiagnostics());
+    assertEquals("Parameters.parameter[2]", issues.get(0).getExpression().get(0).getValue());
+    assertEquals(OperationOutcome.IssueType.NOTFOUND, issues.get(1).getCode());
+    assertEquals("MemberBundle 4 (member id LHP-999001): no active Coverage with this member id for the payer",
+        issues.get(1).getDiagnostics());
+    assertEquals("Parameters.parameter[3]", issues.get(1).getExpression().get(0).getValue());
+    for (OperationOutcome.OperationOutcomeIssueComponent issue : issues) {
+      assertEquals(OperationOutcome.IssueSeverity.INFORMATION, issue.getSeverity());
+    }
+
+    JsonNode matchedOnly = objectMapper.readTree(runJob(singleMember()));
+    assertEquals(0, matchedOnly.get("error").size(), matchedOnly.toString());
+  }
+
+  @Test
+  void errorFileExpressionCountsAParameterBeforeTheMemberBundles() throws Exception {
+    Parameters request = memberOfFixture(3);
+    request.getParameter().add(0, new ParametersParameterComponent().setName("note")
+        .setValue(new org.hl7.fhir.r4.model.StringType("not a MemberBundle")));
+
+    OperationOutcome outcome = (OperationOutcome) ctx.newJsonParser()
+        .parseResource(ndjsonOf(runJob(request), "OperationOutcome").strip());
+    assertEquals("MemberBundle 1 (member id LHP-999001): no active Coverage with this member id for the payer",
+        outcome.getIssueFirstRep().getDiagnostics());
+    assertEquals("Parameters.parameter[1]", outcome.getIssueFirstRep().getExpression().get(0).getValue());
+  }
+
+  @Test
   void optOutGroupHasNoConsentDetail() throws Exception {
     Parameters request = fixture();
     request.getParameter().remove(3);
@@ -397,6 +436,13 @@ class ProviderMemberMatchIT {
     attestationOf(request).getOrganizationFirstRep().getIdentifier().setValue("1999900098");
 
     assertEquals(1, groupWithProfile(groupsOf(runJob(request)), PROVIDER_MATCH_PROFILE).getMember().size());
+  }
+
+  @Test
+  void eachProviderMatchesOnlyTheMembersOfItsOwnTreatmentRelationship() throws Exception {
+    assertEquals(List.of("Patient/member-3"), matchedMembers(memberOfFixture(2), "1999900057", "1999900040"));
+    assertEquals(List.of(), matchedMembers(memberOfFixture(0), "1999900057", "1999900040"));
+    assertEquals(List.of(), matchedMembers(memberOfFixture(2), "1999900032", "1999900024"));
   }
 
   @Test
@@ -955,6 +1001,19 @@ class ProviderMemberMatchIT {
     return request;
   }
 
+  private Parameters memberOfFixture(int index) throws Exception {
+    Parameters request = fixture();
+    request.setParameter(new ArrayList<>(List.of(request.getParameter().get(index))));
+    return request;
+  }
+
+  private List<String> matchedMembers(Parameters request, String practitionerNpi, String organizationNpi) throws Exception {
+    attestationOf(request).getPerformerFirstRep().getIdentifier().setValue(practitionerNpi);
+    attestationOf(request).getOrganizationFirstRep().getIdentifier().setValue(organizationNpi);
+    return groupWithProfile(groupsOf(runJob(request)), PROVIDER_MATCH_PROFILE).getMember().stream()
+        .map(member -> member.getEntity().getReference()).toList();
+  }
+
   private void setPayor(Parameters request, int index, Reference payor) {
     Coverage coverage = (Coverage) part(request.getParameter().get(index), "CoverageToMatch").getResource();
     coverage.setPayor(new ArrayList<>(List.of(payor)));
@@ -970,7 +1029,8 @@ class ProviderMemberMatchIT {
 
   private String outputUrl(String manifestJson, String type) throws Exception {
     List<String> urls = new ArrayList<>();
-    for (JsonNode output : objectMapper.readTree(manifestJson).get("output")) {
+    String list = "OperationOutcome".equals(type) ? "error" : "output";
+    for (JsonNode output : objectMapper.readTree(manifestJson).get(list)) {
       if (type.equals(output.get("type").asText())) {
         urls.add(output.get("url").asText());
       }

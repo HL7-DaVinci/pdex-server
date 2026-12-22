@@ -1,5 +1,5 @@
 import type { Parameters } from "fhir/r4";
-import { Copy } from "lucide-react";
+import { Copy, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { ClinicalTable } from "@/components/clinical-table";
 import { CodeView } from "@/components/code-view";
@@ -13,6 +13,8 @@ import {
   fieldsFromBlock,
   type MemberBlock,
   memberLabel,
+  missingCountText,
+  missingElements,
 } from "@/lib/provider-match";
 
 export function KickOffAnswer({ error }: { error: FhirError }) {
@@ -57,10 +59,11 @@ function consentSummary(block: MemberBlock) {
   return <CellParts parts={[npis, attestedOn]} />;
 }
 
-export async function copy(text: string) {
+/** `what` names the copied text in the toast. */
+export async function copy(text: string, what = "JSON") {
   try {
     await navigator.clipboard.writeText(text);
-    toast.success("JSON copied to clipboard");
+    toast.success(`${what} copied to clipboard`);
   } catch {
     toast.error("Failed to copy to clipboard");
   }
@@ -82,6 +85,10 @@ export function RequestReview({
   onSend: () => void;
 }) {
   const json = JSON.stringify(request, null, 2);
+  const flagged = blocks.flatMap((block, index) => {
+    const missing = missingElements(block);
+    return missing.length > 0 ? [{ block, index, missing }] : [];
+  });
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-3">
@@ -118,8 +125,16 @@ export function RequestReview({
             className: "font-mono text-xs",
           },
           {
-            header: "Empty fields",
+            header: "Check",
             accessor: (row) => {
+              const missing = missingElements(row.block).length;
+              if (missing > 0) {
+                return (
+                  <span className="text-warning-text">
+                    {missingCountText(missing)}
+                  </span>
+                );
+              }
               const empty = emptyFieldCount(row.block);
               return empty > 0
                 ? `${empty} empty ${empty === 1 ? "field" : "fields"}`
@@ -129,6 +144,27 @@ export function RequestReview({
         ]}
       />
       <CodeView value={json} language="json" label="Request body" />
+      {flagged.length > 0 && (
+        <div className="flex gap-3 rounded-md border border-warning p-3 text-sm text-warning-text">
+          <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
+          <div className="space-y-1">
+            <p>
+              Elements that the IG profiles require are missing. The request can
+              still be sent.
+            </p>
+            <ul className="list-disc space-y-0.5 pl-5">
+              {flagged.map(({ block, index, missing }) => {
+                const label = memberLabel(block);
+                return (
+                  <li key={index}>
+                    {`MemberBundle ${index + 1} ${label.startsWith("(") ? label : `(${label})`}: ${missing.map(({ path }) => path).join(", ")}`}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        </div>
+      )}
       <div className="flex gap-2">
         <Button variant="outline" size="sm" onClick={onBack}>
           Back: Members

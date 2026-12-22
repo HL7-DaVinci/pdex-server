@@ -62,7 +62,7 @@ describe("useAsyncJob", () => {
     localStorage.clear();
     localStorage.setItem("fhir-server-url", server);
     sessionStorage.clear();
-    saveJob(server, job);
+    saveJob(server, "", job);
     fetchMock.mockReset();
     vi.stubGlobal("fetch", fetchMock);
   });
@@ -165,7 +165,7 @@ describe("useAsyncJob", () => {
     expect(methods()).toEqual(["GET", "DELETE"]);
     expect(fetchMock.mock.calls[1][0]).toBe(job.statusUrl);
     expect(result.current.state).toBe("cancelled");
-    expect(listJobs(server)).toEqual([]);
+    expect(listJobs(server, "")).toEqual([]);
 
     await advance(600_000);
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -186,7 +186,7 @@ describe("useAsyncJob", () => {
     expect(onCancelled).not.toHaveBeenCalled();
     expect(result.current.state).toBe("running");
     expect(result.current.error).toMatchObject({ status: 405 });
-    expect(listJobs(server)).toHaveLength(1);
+    expect(listJobs(server, "")).toHaveLength(1);
   });
 
   it("gives failed with a plain text for a 404", async () => {

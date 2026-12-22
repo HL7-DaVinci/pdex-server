@@ -184,25 +184,45 @@ describe("job store", () => {
   });
 
   it("keeps the jobs for each server in sessionStorage", () => {
-    saveJob(server, job("a"));
-    saveJob(server, job("b"));
-    saveJob("http://other.example/fhir", job("c"));
+    saveJob(server, "", job("a"));
+    saveJob(server, "", job("b"));
+    saveJob("http://other.example/fhir", "", job("c"));
 
-    expect(listJobs(server).map((j) => j.id)).toEqual(["a", "b"]);
+    expect(listJobs(server, "").map((j) => j.id)).toEqual(["a", "b"]);
     expect(
       Object.keys(JSON.parse(sessionStorage.getItem("fhir-async-jobs") ?? "")),
     ).toHaveLength(2);
 
     removeJob(server, "a");
-    expect(listJobs(server).map((j) => j.id)).toEqual(["b"]);
-    expect(listJobs("http://other.example/fhir")).toHaveLength(1);
+    expect(listJobs(server, "").map((j) => j.id)).toEqual(["b"]);
+    expect(listJobs("http://other.example/fhir", "")).toHaveLength(1);
+  });
+
+  it("lists a job only for its requester, and a write of another keeps it", () => {
+    saveJob(server, "org-a", job("a"));
+    expect(listJobs(server, "org-b")).toEqual([]);
+
+    saveJob(server, "org-b", job("b"));
+    removeJob(server, "b");
+
+    expect(listJobs(server, "org-a").map((j) => j.id)).toEqual(["a"]);
+    expect(listJobs(server, "")).toEqual([]);
+  });
+
+  it("lists a stored job with no requester for the empty requester only", () => {
+    sessionStorage.setItem(
+      "fhir-async-jobs",
+      JSON.stringify({ [server]: [job("a")] }),
+    );
+    expect(listJobs(server, "").map((j) => j.id)).toEqual(["a"]);
+    expect(listJobs(server, "org-a")).toEqual([]);
   });
 
   it("reads a corrupt store as empty", () => {
     sessionStorage.setItem("fhir-async-jobs", "not json");
-    expect(listJobs(server)).toEqual([]);
+    expect(listJobs(server, "")).toEqual([]);
     sessionStorage.setItem("fhir-async-jobs", JSON.stringify([job("a")]));
-    expect(listJobs(server)).toEqual([]);
+    expect(listJobs(server, "")).toEqual([]);
   });
 
   it("drops a stored item with no string id or statusUrl", () => {
@@ -212,6 +232,6 @@ describe("job store", () => {
         [server]: [job("a"), { id: "b" }, { statusUrl: "x" }, null, "c"],
       }),
     );
-    expect(listJobs(server).map((j) => j.id)).toEqual(["a"]);
+    expect(listJobs(server, "").map((j) => j.id)).toEqual(["a"]);
   });
 });

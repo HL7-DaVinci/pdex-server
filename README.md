@@ -111,20 +111,28 @@ These features also need `app.auth.enabled: true`:
 
 | Property | Description |
 | --- | --- |
-| `scopes.enabled` | Checks each FHIR request against the SMART scopes of the token. A patient scope limits the request to the records of that patient. |
+| `scopes.enabled` | Checks each FHIR request against the SMART scopes of the token. A patient scope limits the request to the records of that patient. Also turns on the Provider Access rules for result Groups and files and the Group search narrowing; the kick-off and status checks of the operations run also when it is off. |
 | `smart.enabled` | Publishes `/fhir/.well-known/smart-configuration`, built from the discovery document of the issuer. `smart.capabilities` lists the capabilities to publish. |
 | `udap.enabled` | Publishes the signed `/fhir/.well-known/udap` metadata. A list under `udap`, such as `grant-types-supported`, replaces the value from the issuer. |
-| `udap.cert-file`, `udap.cert-password` | PKCS#12 file with the signing key and certificate chain for the UDAP metadata, and its password. The UDAP sign-in of the frontend uses the same certificate. |
-| `udap.fetch-cert` | With no `cert-file`, gets a certificate from `{issuer}/api/cert/generate` and saves it in the working directory. This assumes the use of the FAST security server. |
+| `udap.cert-file`, `udap.cert-password` | PKCS#12 file with the signing key and certificate chain for the UDAP metadata, and its password. The UDAP sign-in of the frontend uses the same certificate. The UDAP B2B client needs a second URI name in it. |
+| `udap.fetch-cert` | With no `cert-file`, gets a certificate from `{issuer}/api/cert/generate` and saves it in the working directory. This assumes the use of the FAST security server. The certificate has two URI names: the base URL, and the base URL with `/b2b`, which is the client URI of the UDAP B2B client. Delete a saved certificate with only one name to fetch it again. |
 
 ### Frontend sign-in (`app.login`)
 
 | Property | Description |
 | --- | --- |
-| `enabled` | Turns on the `/auth` server endpoints that the frontend uses to sign in to the selected FHIR server. The tokens stay in the server session. |
-| `people.enabled` | Lists the Patient resources of this server for the patient select on the patient workflow scenario sign-in. |
+| `enabled` | Turns on the `/auth` server endpoints that the frontend uses to sign in to the selected FHIR server. The tokens stay in the server session, and only the token view (`token-view.enabled`) gives one to the browser. |
+| `people.enabled` | Lists the Patient resources of this server for the patient select on the patient workflow scenario sign-in, and its Practitioner, PractitionerRole and provider Organization resources for the default values of the Provider Access token form. |
+| `token-view.enabled` | Turns on `GET /auth/token`, which gives the access token that the session holds for the selected FHIR server, so that a tester can read it in the frontend. Default `true`. While it is on, each script of the page can request the token, so set it to `false` where the token must stay on the server. |
 | `udap.client-name`, `udap.contact`, `udap.logo-uri` | Values that the app sends when it registers as a UDAP client. |
 | `udap.scope` | The scope of the UDAP client registration. With no value, the app uses the scopes that the FHIR server publishes. |
+| `udap.b2b-scope` | The scope of the UDAP B2B client registration, for the Provider Access token. With no value, the app uses the `system/` scopes that the FHIR server publishes, or the scope of the token request when there are none. |
+
+### Provider match (`app.provider-match`)
+
+| Property | Description |
+| --- | --- |
+| `reasons.enabled` | The manifest of a `$provider-member-match` job gets an `error` file with one OperationOutcome for each non-matched member, which states the reason. Default `true`. A reason tells the requester facts about a member, for example that a member id exists, so set it to `false` where a non-match must give no reason. |
 
 ### TLS (`app.ssl-verify`)
 

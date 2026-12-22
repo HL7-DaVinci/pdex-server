@@ -1,16 +1,26 @@
 package com.lantanagroup.pdex;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.HashSet;
+import java.util.Set;
 
 import org.hl7.fhir.instance.model.api.IBaseResource;
 import org.hl7.fhir.r4.model.IdType;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.ResponseEntity;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
@@ -35,6 +45,9 @@ class TestDataIT {
   @Autowired
   private FhirContext fhirContext;
 
+  @Autowired
+  private TestRestTemplate restTemplate;
+
   @Test
   void eachDataFileIsLoaded() throws IOException {
     Resource[] files = new PathMatchingResourcePatternResolver().getResources("classpath*:test-data/*.json");
@@ -48,6 +61,22 @@ class TestDataIT {
       String id = resource.getIdElement().getIdPart();
       assertDoesNotThrow(() -> read(type, id), file.getFilename() + " is not on the server");
     }
+  }
+
+  @Test
+  void thePeopleListHasAProviderOrganizationWithAnNpi() throws IOException {
+    HttpHeaders headers = new HttpHeaders();
+    headers.add("X-App-Request", "1");
+    ResponseEntity<String> response = restTemplate.exchange(
+        "/auth/people", HttpMethod.GET, new HttpEntity<>(headers), String.class);
+    assertEquals(200, response.getStatusCode().value(), response.getBody());
+    JsonNode organizations = new ObjectMapper().readTree(response.getBody()).path("organizations");
+    assertTrue(organizations.size() > 0, response.getBody());
+    organizations.forEach(organization -> assertTrue(organization.hasNonNull("npi"), organization.toString()));
+    Set<String> organizationIds = new HashSet<>(organizations.findValuesAsText("id"));
+    JsonNode practitioners = new ObjectMapper().readTree(response.getBody()).path("practitioners");
+    assertTrue(practitioners.findValuesAsText("organization").stream().anyMatch(organizationIds::contains),
+        response.getBody());
   }
 
   @Test

@@ -2,9 +2,12 @@ package com.lantanagroup.pdex.export;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -12,7 +15,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.hl7.fhir.r4.model.Binary;
 import org.hl7.fhir.r4.model.Consent;
@@ -20,12 +26,16 @@ import org.hl7.fhir.r4.model.DateTimeType;
 import org.hl7.fhir.r4.model.Group;
 import org.hl7.fhir.r4.model.IdType;
 import org.hl7.fhir.r4.model.Organization;
+import org.hl7.fhir.r4.model.Patient;
+import org.hl7.fhir.r4.model.Provenance;
 import org.hl7.fhir.r4.model.Reference;
+import org.hl7.fhir.r4.model.Resource;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import com.lantanagroup.pdex.common.AsyncJobResults;
+import com.lantanagroup.pdex.common.ProviderAccessOwner;
 import com.lantanagroup.pdex.export.DavinciDataExportJobParameters.PatientReference;
 
 import ca.uhn.fhir.batch2.api.IJobCoordinator;
@@ -125,6 +135,93 @@ class DavinciDataExportStepTest {
     verify(fixture.binaryDao).create(file.capture(), any(RequestDetails.class));
     String ndjson = new String(file.getValue().getContent(), StandardCharsets.UTF_8);
     assertTrue(ndjson.contains("No data of Patient/x"), ndjson);
+  }
+
+  @Test
+  void ownerLabelIsOnEachFileAndTheTypeLabelOnEachFileWithMemberData() {
+    Map<String, Binary> files = runWithMember("urn:org:a", List.of("Patient"), false);
+
+    assertEquals(List.of("Patient", "Provenance"), List.copyOf(files.keySet()));
+    assertEquals("urn:org:a", ProviderAccessOwner.ownerLabel(files.get("Patient")));
+    assertEquals("Patient", ProviderAccessOwner.typeLabel(files.get("Patient")));
+    // The Provenance file holds only the Transmitter record.
+    assertEquals("urn:org:a", ProviderAccessOwner.ownerLabel(files.get("Provenance")));
+    assertNull(ProviderAccessOwner.typeLabel(files.get("Provenance")));
+  }
+
+  @Test
+  void provenanceFileWithAStoredRecordGetsTheTypeLabel() {
+    Map<String, Binary> files = runWithMember("urn:org:a", List.of("Patient", "Provenance"), true);
+
+    assertEquals("Provenance", ProviderAccessOwner.typeLabel(files.get("Provenance")));
+    String ndjson = new String(files.get("Provenance").getContent(), StandardCharsets.UTF_8);
+    assertTrue(ndjson.contains("Provenance/stored"), ndjson);
+  }
+
+  @Test
+  void errorFileGetsOnlyTheOwnerLabel() {
+    Fixture fixture = new Fixture(false);
+    fixture.details.getParameters().setOwner("urn:org:a");
+
+    fixture.step.run(fixture.details, mock(IJobDataSink.class));
+
+    ArgumentCaptor<Binary> file = ArgumentCaptor.forClass(Binary.class);
+    verify(fixture.binaryDao).create(file.capture(), any(RequestDetails.class));
+    assertEquals("urn:org:a", ProviderAccessOwner.ownerLabel(file.getValue()));
+    assertNull(ProviderAccessOwner.typeLabel(file.getValue()));
+  }
+
+  @Test
+  void jobWithNoOwnerWritesNoLabel() {
+    for (Binary file : runWithMember(null, List.of("Patient", "Provenance"), true).values()) {
+      assertTrue(file.getMeta().getSecurity().isEmpty());
+    }
+  }
+
+  /** Runs the export of one permitted member, Patient/x, and returns each stored file by the type of its records. */
+  @SuppressWarnings("unchecked")
+  private Map<String, Binary> runWithMember(String owner, List<String> types, boolean storedProvenance) {
+    Fixture fixture = new Fixture(false);
+    fixture.group.addMember().setEntity(new Reference("Patient/x"));
+    DavinciDataExportJobParameters parameters = fixture.details.getParameters();
+    parameters.setServerBase("http://a.example/fhir");
+    parameters.setPatients(null);
+    parameters.setResourceTypes(types);
+    parameters.setOwner(owner);
+    Date past = new Date(System.currentTimeMillis() - 60_000);
+
+    IFhirResourceDao<Resource> empty = mock(IFhirResourceDao.class);
+    when(empty.search(any(SearchParameterMap.class), any(RequestDetails.class))).thenReturn(new SimpleBundleProvider(List.of()));
+    doReturn(empty).when(fixture.daoRegistry).getResourceDao(anyString());
+    doReturn(empty).when(fixture.daoRegistry).getResourceDao(Consent.class);
+    Patient patient = new Patient();
+    patient.setId("Patient/x");
+    patient.getMeta().setLastUpdated(past);
+    IFhirResourceDao<Resource> patientDao = mock(IFhirResourceDao.class);
+    when(patientDao.search(any(SearchParameterMap.class), any(RequestDetails.class)))
+        .thenReturn(new SimpleBundleProvider(List.of(patient)));
+    doReturn(patientDao).when(fixture.daoRegistry).getResourceDao("Patient");
+    if (storedProvenance) {
+      Provenance provenance = new Provenance();
+      provenance.setId("Provenance/stored");
+      provenance.getMeta().setLastUpdated(past);
+      provenance.addTarget(new Reference("Patient/x"));
+      IFhirResourceDao<Resource> provenanceDao = mock(IFhirResourceDao.class);
+      when(provenanceDao.search(any(SearchParameterMap.class), any(RequestDetails.class)))
+          .thenReturn(new SimpleBundleProvider(List.of(provenance)));
+      doReturn(provenanceDao).when(fixture.daoRegistry).getResourceDao("Provenance");
+    }
+
+    fixture.step.run(fixture.details, mock(IJobDataSink.class));
+
+    ArgumentCaptor<Binary> stored = ArgumentCaptor.forClass(Binary.class);
+    verify(fixture.binaryDao, atLeastOnce()).create(stored.capture(), any(RequestDetails.class));
+    Map<String, Binary> files = new LinkedHashMap<>();
+    for (Binary file : stored.getAllValues()) {
+      String ndjson = new String(file.getContent(), StandardCharsets.UTF_8);
+      files.put(ctx.newJsonParser().parseResource(ndjson.lines().findFirst().orElseThrow()).fhirType(), file);
+    }
+    return files;
   }
 
   /** A Group with no member and a request that names a non-member, so the only file is the error file. */

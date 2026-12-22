@@ -5,6 +5,8 @@ import {
   fieldsFromBlock,
   type MemberBlock,
   memberLabel,
+  missingCountText,
+  missingElements,
 } from "@/lib/provider-match";
 import { cn } from "@/lib/utils";
 
@@ -27,14 +29,21 @@ export function MemberList({
       <ul className="space-y-1">
         {members.map(({ key, block }, index) => {
           const { birthDate, memberId } = fieldsFromBlock(block);
-          const empty = emptyFieldCount(block);
+          // One count at a time: a missing required element outranks an empty field
+          const missing = missingElements(block).length;
+          const empty = missing > 0 ? 0 : emptyFieldCount(block);
+          const emptyText =
+            empty > 0
+              ? `${empty} empty ${empty === 1 ? "field" : "fields"}`
+              : "";
+          const warning = missing > 0 ? missingCountText(missing) : "";
           const label = memberLabel(block);
           return (
             <li key={key}>
               <button
                 type="button"
                 aria-current={key === selectedKey ? "true" : undefined}
-                aria-label={`Member ${index + 1}: ${label}${empty > 0 ? `, ${empty} empty ${empty === 1 ? "field" : "fields"}` : ""}`}
+                aria-label={`Member ${index + 1}: ${label}${warning || emptyText ? `, ${warning || emptyText}` : ""}`}
                 onClick={() => onSelect(key)}
                 className={cn(
                   "flex w-full cursor-pointer gap-3 rounded-md px-3 py-2 text-left",
@@ -49,15 +58,15 @@ export function MemberList({
                     {label}
                   </span>
                   <span className="block truncate text-xs text-muted-foreground">
-                    {[
-                      birthDate,
-                      memberId,
-                      empty > 0
-                        ? `${empty} empty ${empty === 1 ? "field" : "fields"}`
-                        : "",
-                    ]
+                    {[birthDate, memberId, emptyText]
                       .filter(Boolean)
                       .join(" - ")}
+                    {warning && (
+                      <>
+                        {birthDate || memberId ? " - " : ""}
+                        <span className="text-warning-text">{warning}</span>
+                      </>
+                    )}
                   </span>
                 </span>
               </button>

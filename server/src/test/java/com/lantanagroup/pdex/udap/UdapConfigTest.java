@@ -168,7 +168,8 @@ class UdapConfigTest {
 
 		config(properties(), authProperties()).register();
 
-		String fetchBody = "{\"altNames\":[\"" + BASE_URL + "\"],\"password\":\"" + FETCH_PASSWORD + "\"}";
+		String fetchBody = "{\"altNames\":[\"" + BASE_URL + "\",\"" + BASE_URL + "/b2b\"],\"password\":\""
+				+ FETCH_PASSWORD + "\"}";
 		assertEquals(
 				List.of(new Request("POST", "/issuer/api/cert/generate", "application/json", fetchBody)), fetchRequests);
 		assertArrayEquals(issuedCertificate, Files.readAllBytes(directory.resolve(UdapConfig.SAVED_CERTIFICATE)));

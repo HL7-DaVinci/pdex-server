@@ -25,8 +25,9 @@ export function useMemberId(): {
 }
 
 /**
- * `provider` is true while nobody is signed in and the open scenario of the
- * selected server is Provider Access. `signedIn` is true while somebody is.
+ * `provider` is true while a B2B token is signed in, and while nobody is
+ * signed in and the open scenario of the selected server is Provider Access.
+ * `signedIn` is true while somebody is.
  */
 export function useProviderScenario(): {
   provider: boolean;
@@ -38,7 +39,9 @@ export function useProviderScenario(): {
   const { openScenario } = useOpenScenario();
   const signedIn = query.data?.signedIn === true;
   return {
-    provider: !signedIn && openScenario?.scenario === "provider",
+    provider: signedIn
+      ? query.data?.grant === "client_credentials"
+      : openScenario?.scenario === "provider",
     signedIn,
     isLoading: server !== undefined && query.isPending,
   };

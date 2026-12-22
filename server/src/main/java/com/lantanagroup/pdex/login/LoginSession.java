@@ -1,6 +1,7 @@
 package com.lantanagroup.pdex.login;
 
 import com.lantanagroup.pdex.proxy.ProxyDestinations;
+import com.nimbusds.oauth2.sdk.GrantType;
 import com.nimbusds.oauth2.sdk.id.State;
 import com.nimbusds.oauth2.sdk.pkce.CodeVerifier;
 import jakarta.servlet.http.HttpSession;
@@ -59,10 +60,12 @@ public final class LoginSession {
 
 	/**
 	 * fhirBase has no trailing slash (Target.fhirBaseWithoutSlash). expiresAt is null when the token response has no
-	 * expires_in. Such a set stays until sign-out or the end of the session.
+	 * expires_in. Such a set stays until sign-out or the end of the session. grant is authorization_code or
+	 * client_credentials. hl7B2b is the hl7-b2b object as sent for a client_credentials token, else null. No token
+	 * set is refreshed.
 	 */
 	public record TokenSet(LoginClients.Kind kind, URI fhirBase, String accessToken, Instant expiresAt, String scope,
-			String patient, String fhirUser, boolean patientMissing) {
+			String patient, String fhirUser, boolean patientMissing, GrantType grant, Map<String, Object> hl7B2b) {
 
 		// A log line or an error page must never hold the access token.
 		@Override

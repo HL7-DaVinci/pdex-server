@@ -18,7 +18,9 @@ import com.nimbusds.oauth2.sdk.AccessTokenResponse;
 import com.nimbusds.oauth2.sdk.AuthorizationCode;
 import com.nimbusds.oauth2.sdk.AuthorizationCodeGrant;
 import com.nimbusds.oauth2.sdk.AuthorizationRequest;
+import com.nimbusds.oauth2.sdk.ClientCredentialsGrant;
 import com.nimbusds.oauth2.sdk.ErrorObject;
+import com.nimbusds.oauth2.sdk.GrantType;
 import com.nimbusds.oauth2.sdk.ParseException;
 import com.nimbusds.oauth2.sdk.ResponseType;
 import com.nimbusds.oauth2.sdk.Scope;
@@ -44,12 +46,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import net.minidev.json.JSONObject;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.NestedExceptionUtils;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -67,9 +72,12 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 /**
  * The endpoints of a SMART standalone launch with the server as the OAuth client: client, status, login,
- * callback, and logout. The client values and the tokens stay in the servlet session. Each refusal is short plain text with a fixed reason,
- * and no exception leaves a method, because the error dispatch of the container lets the frontend error view
- * replace the response.
+ * callback, and logout, and the UDAP B2B token request: b2b. The client values and the tokens stay in the servlet
+ * session. Only the token endpoint gives an access token to the browser, so that a tester can read the token of the
+ * session; app.login.token-view.enabled turns it off. Each refusal is short plain text with a fixed reason, and no
+ * exception leaves a method, because the error dispatch of the container lets the frontend error view replace the
+ * response. A refused B2B token also gives the error and the error_description of the target, because a tester sends
+ * a wrong hl7-b2b object on purpose and needs the reason.
  */
 @RestController
 public class LoginController {
@@ -79,6 +87,7 @@ public class LoginController {
 	static final String NOT_ENABLED = "Sign-in is not enabled";
 	static final String NO_PROOF = "The request does not show that the app sent it";
 
+	private static final String NOT_BEARER = "The token type is not bearer";
 	private static final String ENDPOINTS_CHANGED =
 			"The endpoints of the authorization server changed. Read the endpoints and sign in again.";
 
@@ -91,6 +100,9 @@ public class LoginController {
 	// RFC 6749 section 5.2: an error code has only the characters %x20-21, %x23-5B, and %x5D-7E.
 	private static final Pattern ERROR_CODE = Pattern.compile("[\\x20\\x21\\x23-\\x5B\\x5D-\\x7E]+");
 
+	// A target can send any text as error and error_description, so the refusal keeps a fixed length of them.
+	private static final int MAX_DETAIL = 300;
+
 	// The id part has the characters and the length of the FHIR id type.
 	private static final Pattern LOGIN_HINT = Pattern.compile("(Patient|Practitioner)/[A-Za-z0-9.-]{1,64}");
 
@@ -98,16 +110,19 @@ public class LoginController {
 	private final IdTokenCheck idTokens;
 	private final UdapClient udap;
 	private final boolean enabled;
+	private final boolean tokenView;
 
 	public LoginController(
 			LoginClients clients,
 			IdTokenCheck idTokens,
 			UdapClient udap,
-			@Value("${app.login.enabled:false}") boolean enabled) {
+			@Value("${app.login.enabled:false}") boolean enabled,
+			@Value("${app.login.token-view.enabled:true}") boolean tokenView) {
 		this.clients = clients;
 		this.idTokens = idTokens;
 		this.udap = udap;
 		this.enabled = enabled;
+		this.tokenView = tokenView;
 	}
 
 	/** Creates no session. The error of a failed sign-in for this server is in the answer one time. */
@@ -143,21 +158,46 @@ public class LoginController {
 				out.put("plainHttp", true);
 			}
 		}
-		if (udap.certificate().isPresent()) {
+		// The two UDAP paths read the metadata one time and are checked apart, so a target with no authorization
+		// endpoint can still offer the B2B token.
+		if (udap.certificate().isEmpty()) {
+			out.put("udapB2b", notOffered("This app has no UDAP certificate"));
+		} else {
 			try {
-				udap.offer(target).ifPresent(offer -> out.put("udap", Map.of("offered", true,
-						"authorizationEndpoint", offer.endpoints().authorization(),
-						"tokenEndpoint", offer.endpoints().token(),
-						"registrationEndpoint", offer.endpoints().registration(),
-						"clientUri", offer.clientUri())));
+				Optional<JSONObject> document = udap.metadata(target);
+				document.ifPresent(metadata -> {
+					out.put("udap", offerEntry(() -> {
+						Offer offer = udap.offer(target, metadata);
+						return Map.of("offered", true,
+								"authorizationEndpoint", offer.endpoints().authorization(),
+								"tokenEndpoint", offer.endpoints().token(),
+								"registrationEndpoint", offer.endpoints().registration(),
+								"clientUri", offer.clientUri());
+					}));
+					out.put("udapB2b", offerEntry(() -> {
+						Offer offer = udap.b2bOffer(target, metadata);
+						return Map.of("offered", true,
+								"tokenEndpoint", offer.endpoints().token(),
+								"registrationEndpoint", offer.endpoints().registration(),
+								"clientUri", offer.clientUri());
+					}));
+				});
+				if (document.isEmpty()) {
+					out.put("udapB2b", notOffered("The server publishes no UDAP metadata"));
+				}
 			} catch (RefusedException e) {
-				out.put("udap", Map.of("offered", false, "reason", e.getMessage()));
+				out.put("udap", notOffered(e.getMessage()));
+				out.put("udapB2b", notOffered(e.getMessage()));
 			}
 		}
 		Optional<LoginSession> login = LoginSession.find(request.getSession(false));
 		Optional<TokenSet> tokens = login.flatMap(session -> session.forTarget(target));
 		out.put("signedIn", tokens.isPresent());
 		tokens.ifPresent(set -> {
+			out.put("grant", set.grant().getValue());
+			if (set.hl7B2b() != null) {
+				out.put("hl7B2b", set.hl7B2b());
+			}
 			out.put("scope", set.scope());
 			putIfKnown(out, "patient", set.patient());
 			putIfKnown(out, "fhirUser", set.fhirUser());
@@ -171,6 +211,32 @@ public class LoginController {
 						client.clientAuth() == ClientAuth.BASIC)));
 		login.map(session -> session.takeError(server)).ifPresent(error -> out.put("error", error));
 		return ResponseEntity.ok(out);
+	}
+
+	/** Creates no session. Gives only the access token of the token set of this server, never of another server. */
+	@GetMapping("/auth/token")
+	public ResponseEntity<Object> token(HttpServletRequest request, @RequestParam("server") String server) {
+		if (!enabled) {
+			return refuse(404, NOT_ENABLED);
+		}
+		if (!LoginFilter.hasProof(request)) {
+			return refuse(403, NO_PROOF);
+		}
+		Target target;
+		try {
+			target = clients.target(server, origin(request), request.getLocalPort());
+		} catch (RefusedServerException | IllegalArgumentException e) {
+			return refuseServer(e);
+		}
+		if (!tokenView) {
+			return refuse(404, "The token view is not enabled");
+		}
+		return LoginSession.find(request.getSession(false))
+				.flatMap(session -> session.forTarget(target))
+				.<ResponseEntity<Object>>map(set -> ResponseEntity.ok()
+						.cacheControl(CacheControl.noStore())
+						.body(Map.of("accessToken", set.accessToken())))
+				.orElseGet(() -> refuse(404, "The session has no token for this server"));
 	}
 
 	/**
@@ -350,6 +416,104 @@ public class LoginController {
 		return ResponseEntity.ok(Map.of("authorizeUrl", authorizeUrl.toString()));
 	}
 
+	/**
+	 * Requests a UDAP B2B token with the client_credentials grant and keeps it as the token set of the server, in
+	 * place of any token set of that server. Registers the B2B client before each request. The body has server,
+	 * scope, tokenEndpoint and registrationEndpoint, and can have hl7B2b, a JSON object that goes into the client
+	 * assertion as sent.
+	 *
+	 * @return 200 with the granted scope and, when the answer has expires_in, expiresAt
+	 */
+	@PostMapping("/auth/b2b")
+	@SuppressWarnings("unchecked")
+	public ResponseEntity<Object> b2bToken(HttpServletRequest request, @RequestBody Map<String, ?> body) {
+		if (!enabled) {
+			return refuse(404, NOT_ENABLED);
+		}
+		if (!LoginFilter.hasProof(request)) {
+			return refuse(403, NO_PROOF);
+		}
+		// A refused member changes no session and sends no request to another server.
+		String scope = member(body, "scope");
+		if (scope == null || scope.isBlank()) {
+			return refuse(400, "The scope must not be empty");
+		}
+		Object object = body.get("hl7B2b");
+		if (object != null && !(object instanceof Map)) {
+			return refuse(400, "hl7B2b must be a JSON object");
+		}
+		Map<String, Object> hl7B2b = (Map<String, Object>) object;
+		Target target;
+		try {
+			target = clients.target(member(body, "server"), origin(request), request.getLocalPort());
+		} catch (RefusedServerException | IllegalArgumentException e) {
+			return refuseServer(e);
+		}
+		Offer offer;
+		try {
+			offer = udap.b2bOffer(target).orElse(null);
+		} catch (RefusedException e) {
+			return refuse(502, e.getMessage());
+		}
+		if (offer == null) {
+			return refuse(400, "No UDAP B2B token is offered for this server");
+		}
+		// The registration and the client assertion go only to the endpoints that the card showed.
+		if (!offer.endpoints().token().equals(member(body, "tokenEndpoint"))
+				|| !offer.endpoints().registration().equals(member(body, "registrationEndpoint"))) {
+			return refuse(409, ENDPOINTS_CHANGED);
+		}
+		String clientId;
+		try {
+			clientId = udap.registerB2b(target, offer, scope);
+		} catch (RefusedException e) {
+			return refuse(502, e.getMessage());
+		}
+		URI endpoint = URI.create(offer.endpoints().token());
+		TokenResponse response;
+		try {
+			TokenRequest tokenRequest = new TokenRequest.Builder(endpoint,
+					udap.b2bAssertion(clientId, offer.endpoints().token(), hl7B2b), new ClientCredentialsGrant())
+					.scope(Scope.parse(scope))
+					.customParameter("udap", "1")
+					.build();
+			response = TokenResponse.parse(clients.send(target.kind(), tokenRequest.toHTTPRequest()));
+		} catch (RefusedException e) {
+			return refuse(502, e.getMessage());
+		} catch (ParseException e) {
+			return refuse(502, "The token response could not be read");
+		} catch (Exception e) {
+			// A cause message can hold the full request URL, so the log gives only the host, the port, and the class
+			// of the cause.
+			log.warn("The B2B token call to {}://{}{} failed: {}", endpoint.getScheme(), endpoint.getHost(),
+					endpoint.getPort() < 0 ? "" : ":" + endpoint.getPort(),
+					NestedExceptionUtils.getMostSpecificCause(e).getClass().getName());
+			return refuse(502, ExceptionUtils.throwableOfType(e, BlockedAddressException.class) != null
+					? "The address of the token endpoint is not public"
+					: "The token call failed");
+		}
+		if (!response.indicatesSuccess()) {
+			ErrorObject error = response.toErrorResponse().getErrorObject();
+			return refuse(502, "The token endpoint answered with an error"
+					+ errorDetail(error == null ? null : error.getCode(), error == null ? null : error.getDescription()));
+		}
+		AccessToken token = response.toSuccessResponse().getTokens().getAccessToken();
+		if (!isBearer(token)) {
+			return refuse(502, NOT_BEARER);
+		}
+		String granted = token.getScope() == null ? scope : token.getScope().toString();
+		Instant expiresAt = expiresAt(token);
+		// A session id that a different site planted in the browser must never hold a token set, so the id changes.
+		HttpSession session = request.getSession(true);
+		request.changeSessionId();
+		LoginSession.of(session).put(new TokenSet(target.kind(), target.fhirBaseWithoutSlash(), token.getValue(),
+				expiresAt, granted, null, null, false, GrantType.CLIENT_CREDENTIALS, hl7B2b));
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("scope", granted);
+		putIfKnown(out, "expiresAt", expiresAt);
+		return ResponseEntity.ok(out);
+	}
+
 	/** Needs no proof that the app sent the request, because the browser comes from the authorization server. */
 	@GetMapping("/auth/callback")
 	public ResponseEntity<Object> callback(HttpServletRequest request,
@@ -438,9 +602,8 @@ public class LoginController {
 		}
 		AccessTokenResponse success = response.toSuccessResponse();
 		AccessToken token = success.getTokens().getAccessToken();
-		// The SDK also accepts a DPoP token, which this server cannot use.
-		if (!AccessTokenType.BEARER.equals(token.getType())) {
-			return "The token type is not bearer";
+		if (!isBearer(token)) {
+			return NOT_BEARER;
 		}
 		Object idToken = success.getCustomParameters().get("id_token");
 		Optional<String> fhirUser;
@@ -455,13 +618,23 @@ public class LoginController {
 		Object patient = success.getCustomParameters().get("patient");
 		boolean patientMissing = patient == null
 				&& Arrays.stream(scope.split("\\s+")).anyMatch(value -> value.startsWith("patient/"));
-		// With no expires_in the lifetime is 0, and the token set stays until sign-out or the end of the session.
-		Instant expiresAt = token.getLifetime() > 0 ? Instant.now().plusSeconds(token.getLifetime()) : null;
+		Instant expiresAt = expiresAt(token);
 		// A session id that was known before the token call must never hold the token set.
 		request.changeSessionId();
 		login.put(new TokenSet(pending.target().kind(), pending.target().fhirBaseWithoutSlash(), token.getValue(),
-				expiresAt, scope, patient == null ? null : patient.toString(), fhirUser.orElse(null), patientMissing));
+				expiresAt, scope, patient == null ? null : patient.toString(), fhirUser.orElse(null), patientMissing,
+				GrantType.AUTHORIZATION_CODE, null));
 		return null;
+	}
+
+	// The SDK also accepts a DPoP token, which this server cannot use.
+	private static boolean isBearer(AccessToken token) {
+		return AccessTokenType.BEARER.equals(token.getType());
+	}
+
+	// With no expires_in the lifetime is 0, and the token set stays until sign-out or the end of the session.
+	private static Instant expiresAt(AccessToken token) {
+		return token.getLifetime() > 0 ? Instant.now().plusSeconds(token.getLifetime()) : null;
 	}
 
 	// Method basic sends the client id and the secret in HTTP Basic. Method none is a public client and sends
@@ -535,10 +708,35 @@ public class LoginController {
 		return code != null && ERROR_CODE.matcher(code).matches() ? ": " + code : "";
 	}
 
+	/**
+	 * The error code as errorCode gives it, and the description after a period, cut to a fixed length. Each
+	 * character of the description outside %x20-7E becomes "?", so the refusal stays one line of plain text. A value
+	 * that is not a string counts as absent.
+	 */
+	static String errorDetail(Object code, Object description) {
+		String detail = errorCode(code instanceof String text ? text : null);
+		if (description instanceof String text && !text.isBlank()) {
+			detail += ". " + text.replaceAll("[^\\x20-\\x7E]", "?");
+		}
+		return detail.length() > MAX_DETAIL ? detail.substring(0, MAX_DETAIL) : detail;
+	}
+
 	// String.valueOf of null gives the text "null", so an absent member stays null.
 	private static String member(Map<String, ?> body, String name) {
 		Object value = body.get(name);
 		return value == null ? null : String.valueOf(value);
+	}
+
+	private static Map<String, Object> notOffered(String reason) {
+		return Map.of("offered", false, "reason", reason);
+	}
+
+	private static Map<String, Object> offerEntry(Supplier<Map<String, Object>> offer) {
+		try {
+			return offer.get();
+		} catch (RefusedException e) {
+			return notOffered(e.getMessage());
+		}
 	}
 
 	private static void putIfKnown(Map<String, Object> out, String name, Object value) {

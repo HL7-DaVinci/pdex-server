@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import type { FhirResource, Group, Patient } from "fhir/r4";
+import { ErrorIssues } from "@/components/async-job/error-issues";
 import { useNdjsonFile } from "@/components/async-job/ndjson-file";
 import { ClinicalTable } from "@/components/clinical-table";
 import { JsonButton } from "@/components/member/fhir-details";
@@ -239,18 +240,16 @@ export function MatchResult({ manifest }: { manifest: Manifest }) {
     groupFiles.length > 0
       ? groupFiles
       : manifest.output.filter((file) => file.type === "Parameters");
-  if (files.length === 0) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        No Group or Parameters file in the manifest
-      </p>
-    );
-  }
   return (
     <div className="space-y-4">
-      {files.map((file) => (
-        <ResultFile key={file.url} url={file.url} />
-      ))}
+      {files.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          No Group or Parameters file in the manifest
+        </p>
+      ) : (
+        files.map((file) => <ResultFile key={file.url} url={file.url} />)
+      )}
+      <ErrorIssues files={manifest.error} />
     </div>
   );
 }

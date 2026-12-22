@@ -14,6 +14,8 @@ import {
   type MemberBlock,
   type MemberFields,
   memberLabel,
+  missingCountText,
+  missingElements,
   requestSummary,
 } from "./provider-match";
 
@@ -669,5 +671,260 @@ describe("a block with odd JSON values", () => {
       given: "Elena",
       family: "Marquez",
     });
+  });
+});
+
+describe("missingElements", () => {
+  const complete: MemberFields = {
+    family: "Marquez",
+    given: "Elena",
+    birthDate: "1979-03-14",
+    gender: "female",
+    providerPatientId: "",
+    memberId: "LHP-1",
+    payor: { display: "Payer" },
+    practitionerNpi: "1234567893",
+    organizationNpi: "",
+    attestedOn: "2026-12-01",
+  };
+  const paths = (block: MemberBlock) =>
+    missingElements(block).map(({ path }) => path);
+  const raw = (patient: object, coverage: object, consent: object) =>
+    ({ patient, coverage, consent }) as unknown as MemberBlock;
+  const full = {
+    patient: {
+      name: [{ family: "A", given: ["B"] }],
+      birthDate: "2000-01-01",
+      gender: "male",
+    },
+    coverage: { subscriberId: "1", payor: [{ display: "P" }] },
+    consent: { performer: [{ display: "D" }], dateTime: "2026-12-01" },
+  };
+  const without = (
+    part: "patient" | "coverage" | "consent",
+    member: string,
+  ): MemberBlock => {
+    const { [member]: _removed, ...rest } = full[part] as Record<
+      string,
+      unknown
+    >;
+    return { ...full, [part]: rest } as unknown as MemberBlock;
+  };
+
+  it("gives none for a complete block", () => {
+    expect(paths(buildMemberBlock(complete))).toEqual([]);
+  });
+
+  it("gives exactly the seven elements for the empty block", () => {
+    expect(
+      paths(
+        buildMemberBlock({
+          ...complete,
+          family: "",
+          given: "",
+          birthDate: "",
+          gender: "",
+          memberId: "",
+          payor: {},
+          practitionerNpi: "",
+          attestedOn: "",
+        }),
+      ),
+    ).toEqual([
+      "Patient.name",
+      "Patient.birthDate",
+      "Patient.gender",
+      "Coverage.payor",
+      "Coverage.subscriberId",
+      "Consent.performer",
+      "Consent.dateTime",
+    ]);
+  });
+
+  it("gives one Patient.name item when both names are empty", () => {
+    expect(
+      paths(buildMemberBlock({ ...complete, family: "", given: "" })),
+    ).toEqual(["Patient.name"]);
+  });
+
+  it("gives the family or the given alone", () => {
+    expect(paths(buildMemberBlock({ ...complete, family: "" }))).toEqual([
+      "Patient.name.family",
+    ]);
+    expect(paths(buildMemberBlock({ ...complete, given: "" }))).toEqual([
+      "Patient.name.given",
+    ]);
+  });
+
+  it("treats a name that holds only a use as no name", () => {
+    const block = raw(
+      { ...full.patient, name: [{ use: "official" }] },
+      full.coverage,
+      full.consent,
+    );
+    expect(paths(block)).toEqual(["Patient.name"]);
+  });
+
+  it("gives each rule alone", () => {
+    expect(paths(without("patient", "birthDate"))).toEqual([
+      "Patient.birthDate",
+    ]);
+    expect(paths(without("patient", "gender"))).toEqual(["Patient.gender"]);
+    expect(paths(without("coverage", "payor"))).toEqual(["Coverage.payor"]);
+    expect(paths(without("coverage", "subscriberId"))).toEqual([
+      "Coverage.subscriberId",
+    ]);
+    expect(paths(without("consent", "performer"))).toEqual([
+      "Consent.performer",
+    ]);
+    expect(paths(without("consent", "dateTime"))).toEqual(["Consent.dateTime"]);
+  });
+
+  it("passes the gender rule with the birth sex extension", () => {
+    const block = raw(
+      {
+        ...full.patient,
+        gender: undefined,
+        extension: [
+          {
+            url: "http://hl7.org/fhir/us/core/StructureDefinition/us-core-birthsex",
+            valueCode: "F",
+          },
+        ],
+      },
+      full.coverage,
+      full.consent,
+    );
+    expect(paths(block)).toEqual([]);
+  });
+
+  it("passes the subscriberId rule with an MB identifier", () => {
+    const block = raw(
+      full.patient,
+      {
+        payor: full.coverage.payor,
+        identifier: [
+          {
+            type: {
+              coding: [
+                {
+                  system: "http://terminology.hl7.org/CodeSystem/v2-0203",
+                  code: "MB",
+                },
+              ],
+            },
+            value: "1",
+          },
+        ],
+      },
+      full.consent,
+    );
+    expect(paths(block)).toEqual([]);
+  });
+
+  it("passes the payor rule with a bare reference or a bare display", () => {
+    for (const payor of [
+      [{ reference: "Organization/x" }],
+      [{ display: "Payer" }],
+    ]) {
+      expect(
+        paths(raw(full.patient, { ...full.coverage, payor }, full.consent)),
+      ).toEqual([]);
+    }
+    expect(
+      paths(raw(full.patient, { ...full.coverage, payor: [{}] }, full.consent)),
+    ).toEqual(["Coverage.payor"]);
+  });
+
+  it("passes the performer rule with any performer that has content", () => {
+    expect(
+      paths(
+        raw(full.patient, full.coverage, {
+          ...full.consent,
+          performer: [{ reference: "Practitioner/x" }],
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("gives none for a block from a server with complete input", () => {
+    const block = blockFromServer(
+      {
+        resourceType: "Patient",
+        id: "p1",
+        name: [{ family: "Marquez", given: ["Elena"] }],
+        birthDate: "1979-03-14",
+        gender: "female",
+      },
+      {
+        resourceType: "Coverage",
+        status: "active",
+        subscriberId: "LHP-1",
+        beneficiary: { reference: "Patient/p1" },
+        payor: [{ display: "Payer" }],
+      },
+      {
+        practitionerNpi: "1234567893",
+        organizationNpi: "1234567801",
+        attestedOn: "2026-12-01",
+      },
+    );
+    expect(paths(block)).toEqual([]);
+  });
+
+  it("gives sentences that state the missing element and the profile", () => {
+    const [birth] = missingElements(without("patient", "birthDate"));
+    expect(birth).toMatchObject({
+      part: "MemberPatient",
+      path: "Patient.birthDate",
+      profile: "HRex Patient Demographics",
+      message:
+        "Patient.birthDate is missing. HRex Patient Demographics requires it.",
+    });
+    expect(missingElements(without("patient", "gender"))[0].message).toBe(
+      "Patient.gender is missing. HRex Patient Demographics requires it, or the us-core-birthsex extension.",
+    );
+    expect(
+      missingElements(without("coverage", "subscriberId"))[0].message,
+    ).toBe(
+      "Coverage.subscriberId is missing. HRex Coverage requires it, or a Coverage.identifier of type MB.",
+    );
+  });
+
+  it("gives Patient.name.family for a second name entry with no family", () => {
+    const block = raw(
+      {
+        ...full.patient,
+        name: [{ family: "A", given: ["B"] }, { given: ["C"] }],
+      },
+      full.coverage,
+      full.consent,
+    );
+    expect(paths(block)).toEqual(["Patient.name.family"]);
+  });
+
+  it("does not throw for odd stored JSON and still gives a list", () => {
+    const oddBlock = (patient: unknown, coverage: unknown, consent: unknown) =>
+      ({ patient, coverage, consent }) as unknown as MemberBlock;
+    const odd = [
+      oddBlock(null, null, null),
+      raw([], [], []),
+      oddBlock("x", "y", "z"),
+      oddBlock(1, 2, 3),
+      raw(
+        { name: "Marquez", birthDate: 1, gender: [], extension: "e" },
+        { payor: "P", subscriberId: {}, identifier: [null, 1, { type: [] }] },
+        { performer: {}, dateTime: [] },
+      ),
+    ];
+    for (const block of odd) {
+      expect(Array.isArray(missingElements(block))).toBe(true);
+    }
+    expect(paths(odd[0])).toContain("Patient.name");
+  });
+
+  it("names the count in the singular and the plural", () => {
+    expect(missingCountText(1)).toBe("1 required element missing");
+    expect(missingCountText(3)).toBe("3 required elements missing");
   });
 });

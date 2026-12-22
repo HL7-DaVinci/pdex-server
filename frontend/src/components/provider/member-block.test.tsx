@@ -54,8 +54,14 @@ const fetchMock = vi.fn();
 let latest: MemberBlock | undefined;
 let changes: MemberBlock[] = [];
 
+let start: MemberFields = fields;
+// A block that the form fields cannot build, as the JSON editor can store it
+let startBlock: MemberBlock | undefined;
+
 function Harness() {
-  const [block, setBlock] = useState(() => buildMemberBlock(fields));
+  const [block, setBlock] = useState(
+    () => startBlock ?? buildMemberBlock(start),
+  );
   latest = block;
   return (
     <MemberBlockEditor
@@ -712,5 +718,90 @@ describe("MemberBlockEditor", () => {
     expect(latest?.coverage.subscriberId).toBe("M-9");
     const search = new URL(fetchMock.mock.calls[0][0], window.location.origin);
     expect(search.searchParams.get("_id")).toBe("x1");
+  });
+});
+
+describe("MemberBlockEditor warnings", () => {
+  const sentence = (path: string, rest: string) =>
+    `${path} is missing. ${rest}`;
+
+  beforeEach(() => {
+    start = fields;
+    startBlock = undefined;
+  });
+
+  afterEach(() => {
+    start = fields;
+    startBlock = undefined;
+  });
+
+  it("shows no payor warning for a payor that holds only a reference", () => {
+    const block = buildMemberBlock(fields);
+    startBlock = {
+      ...block,
+      coverage: { ...block.coverage, payor: [{ reference: "Organization/x" }] },
+    };
+    renderEditor();
+
+    expect(screen.queryByText(/^Coverage.payor is missing/)).toBeNull();
+  });
+
+  it("shows the sentence under a field, ties it to the input, and removes it when the field is filled", () => {
+    start = { ...fields, birthDate: "" };
+    renderEditor();
+
+    const warning = screen.getByText(
+      sentence("Patient.birthDate", "HRex Patient Demographics requires it."),
+    );
+    const input = screen.getByLabelText("Birth date");
+    expect(input.getAttribute("aria-describedby")).toContain(warning.id);
+    expect(input).not.toHaveAttribute("aria-invalid");
+    expect(warning).toHaveClass("text-warning-text");
+
+    fireEvent.change(input, { target: { value: "1979-03-14" } });
+    expect(screen.queryByText(/Patient.birthDate is missing/)).toBeNull();
+  });
+
+  it("shows the Patient.name sentence under both name fields when no name exists", () => {
+    start = { ...fields, family: "", given: "" };
+    renderEditor();
+
+    expect(screen.getAllByText(/^Patient.name is missing/)).toHaveLength(2);
+    expect(screen.queryByText(/Patient.name.family is missing/)).toBeNull();
+  });
+
+  it("shows one payor sentence for the three payor fields", () => {
+    start = { ...fields, payor: {} };
+    renderEditor();
+
+    const warning = screen.getByText(/^Coverage.payor is missing/);
+    for (const label of [
+      "Payor identifier system",
+      "Payor identifier value",
+      "Payor display",
+    ]) {
+      expect(
+        screen.getByLabelText(label).getAttribute("aria-describedby"),
+      ).toContain(warning.id);
+    }
+  });
+
+  it("shows the performer and dateTime sentences under their fields", () => {
+    start = { ...fields, practitionerNpi: "", attestedOn: "" };
+    renderEditor();
+
+    expect(
+      screen.getByText(/^Consent.performer is missing/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/^Consent.dateTime is missing/),
+    ).toBeInTheDocument();
+  });
+
+  it("shows no sentence for a complete member and for fields that have no rule", () => {
+    start = { ...fields, providerPatientId: "", organizationNpi: "" };
+    renderEditor();
+
+    expect(screen.queryByText(/ is missing\./)).toBeNull();
   });
 });

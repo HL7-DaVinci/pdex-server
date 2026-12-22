@@ -1,6 +1,10 @@
 package com.lantanagroup.pdex.scopes;
 
 import com.lantanagroup.pdex.auth.BearerTokenInterceptor;
+import com.lantanagroup.pdex.common.ProviderAccessOwner;
+import com.lantanagroup.pdex.export.DavinciDataExportProvider;
+import com.lantanagroup.pdex.providermembermatch.ProviderMemberMatchProvider;
+import ca.uhn.fhir.interceptor.api.Pointcut;
 import ca.uhn.fhir.context.FhirContext;
 import ca.uhn.fhir.jpa.api.dao.DaoRegistry;
 import ca.uhn.fhir.rest.api.RestOperationTypeEnum;
@@ -8,6 +12,7 @@ import ca.uhn.fhir.rest.api.server.RequestDetails;
 import ca.uhn.fhir.rest.api.server.SystemRequestDetails;
 import ca.uhn.fhir.rest.server.exceptions.BaseServerResponseException;
 import ca.uhn.fhir.rest.server.exceptions.ForbiddenOperationException;
+import ca.uhn.fhir.rest.server.interceptor.auth.AuthorizationFlagsEnum;
 import ca.uhn.fhir.rest.server.interceptor.auth.AuthorizationInterceptor;
 import ca.uhn.fhir.rest.server.interceptor.auth.IAuthRule;
 import ca.uhn.fhir.rest.server.interceptor.auth.IAuthRuleBuilder;
@@ -15,9 +20,11 @@ import ca.uhn.fhir.rest.server.interceptor.auth.IAuthRuleBuilderRuleOp;
 import ca.uhn.fhir.rest.server.interceptor.auth.IAuthRuleBuilderRuleOpClassifier;
 import ca.uhn.fhir.rest.server.interceptor.auth.IAuthRuleBuilderRuleOpClassifierFinished;
 import ca.uhn.fhir.rest.server.interceptor.auth.IAuthRuleTester;
+import ca.uhn.fhir.rest.server.interceptor.auth.IRuleApplier;
 import ca.uhn.fhir.rest.server.interceptor.auth.PolicyEnum;
 import ca.uhn.fhir.rest.server.interceptor.auth.RuleBuilder;
 import ca.uhn.fhir.util.OperationOutcomeUtil;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +40,9 @@ import org.hl7.fhir.instance.model.api.IIdType;
  * claims passes with no check. A direct request for an operation passes only when allowsOperation accepts it. A
  * patient scope also reads a Provenance whose targets are all records of the patient claim. A patient scope with the
  * letter r also reads an Organization, a Practitioner, a PractitionerRole, a Location, or a Medication by its id.
+ * For each request with claims, the Provider Access rule comes before the scope rules: it refuses a result Group or a
+ * result file of another owner, a result file of a type that the token does not cover, and each write of a result. It
+ * also lets the owner read a result file with no Binary scope.
  */
 public class ScopeAuthorizationInterceptor extends AuthorizationInterceptor {
 
@@ -51,6 +61,15 @@ public class ScopeAuthorizationInterceptor extends AuthorizationInterceptor {
 			RestOperationTypeEnum.EXTENDED_OPERATION_SERVER,
 			RestOperationTypeEnum.EXTENDED_OPERATION_TYPE,
 			RestOperationTypeEnum.EXTENDED_OPERATION_INSTANCE);
+
+	private static final Set<String> PROVIDER_ACCESS_STATUS = Set.of(
+			ProviderMemberMatchProvider.OPERATION_PROVIDER_MEMBER_MATCH_POLL_STATUS,
+			DavinciDataExportProvider.OPERATION_DAVINCI_DATA_EXPORT_POLL_STATUS);
+	private static final Set<RestOperationTypeEnum> WRITE_OPERATIONS = EnumSet.of(
+			RestOperationTypeEnum.CREATE,
+			RestOperationTypeEnum.UPDATE,
+			RestOperationTypeEnum.PATCH,
+			RestOperationTypeEnum.DELETE);
 
 	private final FhirContext context;
 	private final DaoRegistry daoRegistry;
@@ -128,20 +147,32 @@ public class ScopeAuthorizationInterceptor extends AuthorizationInterceptor {
 				addRule(rules.allow(scope.toString()).delete(), scope, claims, withType(scope, searches));
 			}
 		}
-		return rules.allow().transaction().withAnyOperation().andApplyNormalRules()
+		List<IAuthRule> scopeRules = rules.allow().transaction().withAnyOperation().andApplyNormalRules()
 				.andThen().allow().metadata()
 				.andThen().allow().operation().withAnyName().atAnyLevel().andAllowAllResponses()
 						.withTester(new Tester(request -> allowsOperation(request.requestDetails, scopes, claims)))
 				.andThen().denyAll()
 				.build();
+		// An allow rule whose tester fails gives no verdict, so the Provider Access limits must come before each allow rule.
+		List<IAuthRule> list = new ArrayList<>();
+		list.add(new ProviderAccessRule(ProviderAccessOwner.ofClaims(claims)));
+		list.addAll(scopeRules);
+		return list;
 	}
 
 	/**
 	 * Returns true when a scope of the token covers the operation. A scope covers an operation on its type, with any
-	 * letters, and only the type * covers an operation at server level. A patient scope covers only an operation on
-	 * the Patient instance of the patient claim. Change this method to check operations in a different way.
+	 * letters, and only the type * covers an operation at server level. A system scope on Group, with any letters, also
+	 * covers the two Provider Access status operations at server level, which AsyncJobStatus checks further. A patient
+	 * scope covers only an operation on the Patient instance of the patient claim. Change this method to check
+	 * operations in a different way.
 	 */
 	protected boolean allowsOperation(RequestDetails details, List<SmartScope> scopes, Map<String, Object> claims) {
+		if (details.getResourceName() == null
+				&& PROVIDER_ACCESS_STATUS.contains(details.getOperation())
+				&& scopes.stream().anyMatch(scope -> "system".equals(scope.prefix()) && "Group".equals(scope.type()))) {
+			return true;
+		}
 		String type = details.getResourceName();
 		boolean ownPatient = "Patient".equals(type)
 				&& details.getId() != null
@@ -372,6 +403,55 @@ public class ScopeAuthorizationInterceptor extends AuthorizationInterceptor {
 		public boolean matchesOutput(RuleTestRequest request) {
 			return operations.contains(request.operation)
 					|| (request.operation == RestOperationTypeEnum.READ && isBundle(request));
+		}
+	}
+
+	/**
+	 * The Provider Access limits of a request with claims. It decides on each resource of an answer, so it also refuses
+	 * a search page or a history that holds a result of another owner. It decides on each resource of a write, and the
+	 * engine gives it the stored resource and the new resource at the storage checks, so a write cannot change a result
+	 * or make one. A result file of the owner is allowed before the scope rules for a read, a version read or the
+	 * history of one instance, so it needs no Binary scope. At the check of the
+	 * request the file is not loaded yet, so the rule allows each read of one Binary for a request with an owner value,
+	 * and the check of the answer decides.
+	 */
+	private static final class ProviderAccessRule implements IAuthRule {
+
+		private final ProviderAccessOwner access;
+
+		ProviderAccessRule(ProviderAccessOwner access) {
+			this.access = access;
+		}
+
+		@Override
+		public Verdict applyRule(
+				RestOperationTypeEnum operation,
+				RequestDetails details,
+				IBaseResource input,
+				IIdType inputId,
+				IBaseResource output,
+				IRuleApplier applier,
+				Set<AuthorizationFlagsEnum> flags,
+				Pointcut pointcut) {
+			boolean readOfOne = READ_OPERATIONS.contains(operation);
+			if (output != null) {
+				if (!access.mayShow(output) || !access.coversFile(output)) {
+					return new Verdict(PolicyEnum.DENY, this);
+				}
+				return readOfOne && access.ownsFile(output) ? new Verdict(PolicyEnum.ALLOW, this) : null;
+			}
+			if (input != null && WRITE_OPERATIONS.contains(operation) && ProviderAccessOwner.isResult(input)) {
+				return new Verdict(PolicyEnum.DENY, this);
+			}
+			if (readOfOne && access.owner() != null && inputId != null && "Binary".equals(inputId.getResourceType())) {
+				return new Verdict(PolicyEnum.ALLOW, this);
+			}
+			return null;
+		}
+
+		@Override
+		public String getName() {
+			return "Provider Access";
 		}
 	}
 

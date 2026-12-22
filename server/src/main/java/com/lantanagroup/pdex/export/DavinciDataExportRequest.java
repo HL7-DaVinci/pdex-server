@@ -1,9 +1,11 @@
 package com.lantanagroup.pdex.export;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -36,27 +38,47 @@ public final class DavinciDataExportRequest {
   private DavinciDataExportRequest() {
   }
 
-  /** The types of the joined _type values, in the order of ALL_TYPES. All types when there is no value. */
-  public static List<String> resourceTypes(List<String> typeValues) {
-    if (typeValues.isEmpty()) {
-      return ALL_TYPES;
-    }
-    Set<String> requested = new LinkedHashSet<>();
-    for (String value : typeValues) {
-      for (String type : value.split(",")) {
-        String trimmed = type.trim();
-        if (!ALL_TYPES.contains(trimmed)) {
-          throw new InvalidRequestException("_type: '" + trimmed + "' is not a resource type of this export. Types: "
+  /**
+   * The types of the joined _type values, in the order of ALL_TYPES. The default types, which are in that order, when
+   * there is no value.
+   */
+  public static List<String> resourceTypes(List<String> typeValues, List<String> defaultTypes) {
+    Set<String> requested = new LinkedHashSet<>(defaultTypes);
+    if (!typeValues.isEmpty()) {
+      requested.clear();
+      for (String type : types(typeValues)) {
+        if (!ALL_TYPES.contains(type)) {
+          throw new InvalidRequestException("_type: '" + type + "' is not a resource type of this export. Types: "
               + String.join(", ", ALL_TYPES));
         }
-        requested.add(trimmed);
+        requested.add(type);
       }
     }
     if (SUPPORTING_TYPES.containsAll(requested)) {
-      throw new InvalidRequestException("_type: " + String.join(", ", requested)
+      throw new InvalidRequestException((typeValues.isEmpty() ? "" : "_type: ") + String.join(", ", requested)
           + " are exported only when a record of a member refers to them. Add a type that holds member records.");
     }
     return ALL_TYPES.stream().filter(requested::contains).toList();
+  }
+
+  /**
+   * The types of the _type values and of the _typeFilter queries as sent that the predicate does not cover, each one
+   * time. A query with no type is left to the checks of the query.
+   */
+  public static List<String> uncoveredTypes(List<String> typeValues, List<String> typeFilters, Predicate<String> covers) {
+    // A blank name is left to the check of the _type values.
+    Set<String> types = new LinkedHashSet<>(types(typeValues).stream().filter(type -> !type.isEmpty()).toList());
+    for (String query : typeFilters) {
+      int questionMark = query.indexOf('?');
+      if (questionMark > 0) {
+        types.add(query.substring(0, questionMark));
+      }
+    }
+    return types.stream().filter(covers.negate()).toList();
+  }
+
+  private static List<String> types(List<String> typeValues) {
+    return typeValues.stream().flatMap(value -> Arrays.stream(value.split(","))).map(String::trim).toList();
   }
 
   /** The queries of the joined _typeFilter values. A comma starts a new query only before a resource type and '?'. */

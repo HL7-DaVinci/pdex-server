@@ -1,6 +1,5 @@
 package com.lantanagroup.pdex.export;
 
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
@@ -19,7 +18,6 @@ import javax.annotation.Nonnull;
 
 import org.hl7.fhir.instance.model.api.IBaseResource;
 import org.hl7.fhir.instance.model.api.IIdType;
-import org.hl7.fhir.r4.model.Binary;
 import org.hl7.fhir.r4.model.CodeableConcept;
 import org.hl7.fhir.r4.model.Coding;
 import org.hl7.fhir.r4.model.DomainResource;
@@ -42,6 +40,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 
 import com.lantanagroup.pdex.common.AsyncJobResults;
+import com.lantanagroup.pdex.common.NdjsonFile;
 import com.lantanagroup.pdex.common.PayerResolver;
 import com.lantanagroup.pdex.common.ProviderAccessOptOut;
 import com.lantanagroup.pdex.common.ServerReference;
@@ -58,7 +57,6 @@ import ca.uhn.fhir.context.FhirContext;
 import ca.uhn.fhir.jpa.api.dao.DaoRegistry;
 import ca.uhn.fhir.jpa.searchparam.MatchUrlService;
 import ca.uhn.fhir.jpa.searchparam.SearchParameterMap;
-import ca.uhn.fhir.rest.api.Constants;
 import ca.uhn.fhir.rest.api.server.SystemRequestDetails;
 import ca.uhn.fhir.rest.param.DateRangeParam;
 import ca.uhn.fhir.rest.param.ReferenceOrListParam;
@@ -127,6 +125,7 @@ public class DavinciDataExportStep implements IFirstJobStepWorker<DavinciDataExp
     private final RecordOwners owners;
     private ProviderAccessOptOut optOut;
     private Organization payer;
+    private Provenance transmitter;
 
     Export(DavinciDataExportJobParameters parameters) {
       this.parameters = parameters;
@@ -170,7 +169,8 @@ public class DavinciDataExportStep implements IFirstJobStepWorker<DavinciDataExp
       }
       addSupportingRecords(types);
       if (!exported.isEmpty()) {
-        add(transmitter());
+        transmitter = transmitter();
+        add(transmitter);
       }
 
       // A cancelled or removed job gets no result. Returning without output ends the step with no retry.
@@ -190,7 +190,8 @@ public class DavinciDataExportStep implements IFirstJobStepWorker<DavinciDataExp
       AsyncJobResults results = new AsyncJobResults();
       results.setTransactionTime(transactionTime);
       for (Map.Entry<String, List<Resource>> file : files.entrySet()) {
-        results.getResourceTypeToBinaryIds().put(file.getKey(), List.of(storeNdjson(file.getValue())));
+        results.getResourceTypeToBinaryIds().put(file.getKey(),
+            List.of(storeNdjson(file.getValue(), typeLabel(file.getKey(), file.getValue()))));
       }
       logger.info("Da Vinci data export job {} wrote {} record(s) of {} permitted member(s) and {} error entry(s)",
           instanceId, exported.size(), permitted.size(), errors.size());
@@ -474,16 +475,21 @@ public class DavinciDataExportStep implements IFirstJobStepWorker<DavinciDataExp
       exported.putIfAbsent(referenceOf(resource), resource);
     }
 
-    private String storeNdjson(List<Resource> resources) {
+    /**
+     * The type that a token must cover to read the file. The error file and a Transmitter Provenance alone hold no
+     * member data, and the export writes them with no regard to the scopes, so they have none.
+     */
+    private String typeLabel(String fileType, List<Resource> resources) {
+      boolean onlyTransmitter = resources.size() == 1 && resources.get(0) == transmitter;
+      return "OperationOutcome".equals(fileType) || onlyTransmitter ? null : fileType;
+    }
+
+    private String storeNdjson(List<Resource> resources, String typeLabel) {
       StringBuilder ndjson = new StringBuilder();
       for (Resource resource : resources) {
         ndjson.append(fhirContext.newJsonParser().encodeResourceToString(resource)).append("\n");
       }
-      Binary binary = new Binary();
-      binary.setContentType(Constants.CT_FHIR_NDJSON);
-      binary.setContent(ndjson.toString().getBytes(StandardCharsets.UTF_8));
-      return daoRegistry.getResourceDao(Binary.class).create(binary, requestDetails).getId()
-          .toUnqualifiedVersionless().getValue();
+      return NdjsonFile.store(daoRegistry, ndjson.toString(), parameters.getOwner(), typeLabel, requestDetails);
     }
   }
 

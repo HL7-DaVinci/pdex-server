@@ -2,6 +2,7 @@ package com.lantanagroup.pdex.login;
 
 import com.lantanagroup.pdex.login.LoginClients.Kind;
 import com.lantanagroup.pdex.login.LoginSession.TokenSet;
+import com.nimbusds.oauth2.sdk.GrantType;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
@@ -62,7 +63,8 @@ class LoginFilterTest {
 	@Test
 	void proxyDestinationGetsOnlyTheTokenOfItsServer() throws ServletException, IOException {
 		MockHttpSession session = signedIn(
-				new TokenSet(Kind.LISTED, URI.create(LISTED), "at-listed", null, "user/*.rs", null, null, false));
+				new TokenSet(Kind.LISTED, URI.create(LISTED), "at-listed", null, "user/*.rs", null, null, false,
+						GrantType.AUTHORIZATION_CODE, null));
 		assertEquals("Bearer at-listed", filter(proxy(session, url(LISTED + "/Patient"))).getHeader("Authorization"));
 		for (String query : List.of(url("https://listed.example/fhir2/Patient"), url("https://other.example/fhir/Patient"),
 				"url=%zz")) {
@@ -89,7 +91,7 @@ class LoginFilterTest {
 
 	private static TokenSet own(Instant expiresAt) {
 		return new TokenSet(Kind.OWN, URI.create("http://app.example/fhir"), "at-1", expiresAt, "user/*.rs", null, null,
-				false);
+				false, GrantType.AUTHORIZATION_CODE, null);
 	}
 
 	private static MockHttpSession signedIn(TokenSet set) {

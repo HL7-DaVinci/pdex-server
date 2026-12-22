@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lantanagroup.pdex.auth.TestCertificates;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -41,6 +43,7 @@ class UdapCertificateFetcherTest {
 	final List<HttpServer> servers = new ArrayList<>();
 	final List<Long> requestNanos = new CopyOnWriteArrayList<>();
 	final Queue<Integer> statuses = new ConcurrentLinkedQueue<>();
+	final List<String> bodies = new CopyOnWriteArrayList<>();
 
 	Path target;
 	String url;
@@ -67,7 +70,7 @@ class UdapCertificateFetcherTest {
 
 	void answer(HttpExchange exchange) throws IOException {
 		requestNanos.add(System.nanoTime());
-		exchange.getRequestBody().readAllBytes();
+		bodies.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
 		Integer status = statuses.poll();
 		byte[] body = status == null ? CERTIFICATE : "failed".getBytes(StandardCharsets.UTF_8);
 		exchange.sendResponseHeaders(status == null ? 200 : status, body.length);
@@ -106,6 +109,17 @@ class UdapCertificateFetcherTest {
 
 		assertEquals(2, requestNanos.size());
 		assertFalse(Files.exists(failedTarget));
+	}
+
+	@Test
+	void fetchAsksForTheBaseUrlFirstAndTheB2bClientUriSecond() throws Exception {
+		fetcher(true, url, 1).fetch(BASE_URL, PASSWORD, target);
+
+		JsonNode body = new ObjectMapper().readTree(bodies.get(0));
+		assertEquals(List.of(BASE_URL, BASE_URL + "/b2b"),
+				List.of(body.get("altNames").get(0).asText(), body.get("altNames").get(1).asText()));
+		assertEquals(2, body.get("altNames").size());
+		assertEquals(PASSWORD, body.get("password").asText());
 	}
 
 	@Test

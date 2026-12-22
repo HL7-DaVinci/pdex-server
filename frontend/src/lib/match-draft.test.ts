@@ -19,9 +19,9 @@ describe("match draft", () => {
   beforeEach(() => sessionStorage.clear());
 
   it("returns the saved blocks of one server only", () => {
-    saveDraft("https://a/fhir", [block]);
-    expect(loadDraft("https://a/fhir")).toEqual([block]);
-    expect(loadDraft("https://b/fhir")).toBeUndefined();
+    saveDraft("https://a/fhir", "", [block]);
+    expect(loadDraft("https://a/fhir", "")).toEqual([block]);
+    expect(loadDraft("https://b/fhir", "")).toBeUndefined();
   });
 
   it.each([
@@ -34,14 +34,30 @@ describe("match draft", () => {
     ],
   ])("reads %s as no draft", (_name, stored) => {
     sessionStorage.setItem("provider-match-draft", stored);
-    expect(loadDraft("https://a/fhir")).toBeUndefined();
+    expect(loadDraft("https://a/fhir", "")).toBeUndefined();
   });
 
   it("clears the draft of one server only", () => {
-    saveDraft("https://a/fhir", [block]);
-    saveDraft("https://b/fhir", [block]);
+    saveDraft("https://a/fhir", "", [block]);
+    saveDraft("https://b/fhir", "", [block]);
     clearDraft("https://a/fhir");
-    expect(loadDraft("https://a/fhir")).toBeUndefined();
-    expect(loadDraft("https://b/fhir")).toEqual([block]);
+    expect(loadDraft("https://a/fhir", "")).toBeUndefined();
+    expect(loadDraft("https://b/fhir", "")).toEqual([block]);
+  });
+
+  it("loads a draft only for the requester it was made for", () => {
+    saveDraft("https://a/fhir", "org-a", [block]);
+    expect(loadDraft("https://a/fhir", "org-b")).toBeUndefined();
+    expect(loadDraft("https://a/fhir", "")).toBeUndefined();
+    expect(loadDraft("https://a/fhir", "org-a")).toEqual([block]);
+  });
+
+  it("loads a draft of the old form only for a session with no object", () => {
+    sessionStorage.setItem(
+      "provider-match-draft",
+      JSON.stringify({ "https://a/fhir": [block] }),
+    );
+    expect(loadDraft("https://a/fhir", "org-a")).toBeUndefined();
+    expect(loadDraft("https://a/fhir", "")).toEqual([block]);
   });
 });

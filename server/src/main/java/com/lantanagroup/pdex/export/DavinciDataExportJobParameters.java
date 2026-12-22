@@ -38,6 +38,7 @@ public class DavinciDataExportJobParameters implements IModelJson {
   @JsonProperty
   private List<PatientReference> patients;
 
+  /** For a request with claims, only the types that the token covers. */
   @Getter @Setter
   @JsonProperty
   private List<String> resourceTypes;
@@ -45,6 +46,11 @@ public class DavinciDataExportJobParameters implements IModelJson {
   @Getter @Setter
   @JsonProperty
   private List<String> typeFilters;
+
+  /** The owner value of the request, or null for a request with no claims. */
+  @Getter @Setter
+  @JsonProperty
+  private String owner;
 
   public static class PatientReference implements IModelJson {
 

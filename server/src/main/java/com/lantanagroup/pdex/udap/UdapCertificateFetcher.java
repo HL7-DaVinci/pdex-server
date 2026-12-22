@@ -24,6 +24,10 @@ public class UdapCertificateFetcher {
 
 	private static final ObjectMapper JSON = new ObjectMapper();
 
+	// The B2B client of the sign-in component registers with its own URI, because the issuer finds a registration
+	// by its URI and keeps one grant type for each registration. The first name stays the URI of the patient client.
+	static final String B2B_CLIENT_SUFFIX = "/b2b";
+
 	/**
 	 * The limit of one try, from the send to the complete response body. The request timeout of the JDK client ends
 	 * at the response headers, so it does not stop a body that never ends.
@@ -46,7 +50,8 @@ public class UdapCertificateFetcher {
 	}
 
 	/**
-	 * Sends the base URL as the alternative name and writes the body of a response with status 200 to the target file.
+	 * Sends the base URL and the B2B client URI as the alternative names, in this order, and writes the body of a
+	 * response with status 200 to the target file.
 	 *
 	 * @throws IllegalStateException after the last failed try, when the write fails, or when the thread is
 	 *     interrupted.
@@ -64,7 +69,7 @@ public class UdapCertificateFetcher {
 	/** Returns the body of the first response with status 200. */
 	private byte[] download(String baseUrl, String password) {
 		ObjectNode body = JSON.createObjectNode();
-		body.putArray("altNames").add(baseUrl);
+		body.putArray("altNames").add(baseUrl).add(baseUrl + B2B_CLIENT_SUFFIX);
 		body.put("password", password);
 		HttpRequest request = HttpRequest.newBuilder(generateUri)
 				.header("Content-Type", "application/json")

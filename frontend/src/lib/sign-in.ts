@@ -1,4 +1,9 @@
 import type { FhirError } from "@/hooks/use-fhir-api";
+import {
+  type B2bObject,
+  DEFAULT_B2B_SCOPE,
+  isB2bObject,
+} from "@/lib/b2b-token";
 import { APP_REQUEST_HEADER, readStoredRecord } from "@/lib/fhir-config";
 
 export const DEFAULT_SIGN_IN_SCOPE =
@@ -16,6 +21,17 @@ export interface UdapStatus {
   tokenEndpoint?: string;
   registrationEndpoint?: string;
   /** The URI of this app in its certificate. */
+  clientUri?: string;
+}
+
+/** The UDAP B2B token (client credentials) of the FHIR server. */
+export interface UdapB2bStatus {
+  offered: boolean;
+  /** Why the server offers no B2B token. */
+  reason?: string;
+  tokenEndpoint?: string;
+  registrationEndpoint?: string;
+  /** The URI of the B2B client of this app in its certificate. */
   clientUri?: string;
 }
 
@@ -43,6 +59,12 @@ export interface SignInStatus {
    * metadata request with a status other than 404 or 204.
    */
   udap?: UdapStatus;
+  /** Absent in the early answer for a plain `http` server. */
+  udapB2b?: UdapB2bStatus;
+  /** How the token was obtained. Present while signed in. */
+  grant?: "authorization_code" | "client_credentials";
+  /** The `hl7-b2b` object as sent. Present for a B2B token requested with an object. */
+  hl7B2b?: unknown;
   /** The client values that the session holds for this server. It never has the secret. */
   client?:
     | {
@@ -99,16 +121,40 @@ export interface SignInRequest {
   scope?: string;
 }
 
-/** A Practitioner or a Patient of the FHIR server of this app. */
+/** The body of `POST /auth/b2b`. */
+export interface B2bTokenRequest {
+  server: string;
+  scope: string;
+  /** The endpoints of the status that the app shows. The server refuses the request with 409 when they differ. */
+  tokenEndpoint: string;
+  registrationEndpoint: string;
+  /** Sent as it is. Absent sends no `extensions` claim. */
+  hl7B2b?: B2bObject;
+}
+
+/** The answer of `POST /auth/b2b`. */
+export interface B2bToken {
+  scope: string;
+  /** ISO-8601 instant. */
+  expiresAt?: string;
+}
+
+/** A Practitioner, a Patient or an Organization of the FHIR server of this app, as `GET /auth/people` gives it. */
 export interface Person {
   id: string;
   name: string;
+  /** Absent when the resource has no NPI. */
+  npi?: string;
+  /** Practitioner only: the id of the listed Organization that the Practitioner represents. Absent when none. */
+  organization?: string;
 }
 
 /** The answer of `GET /auth/people`. */
 export interface People {
   practitioners: Person[];
   patients: Person[];
+  /** Absent when the server does not give it. */
+  organizations?: Person[];
 }
 
 interface StoredSignInFields {
@@ -123,7 +169,11 @@ export function isSignInAvailable(): boolean {
 }
 
 /** Sends a GET, or a POST of `body` as JSON, with the marker of the app. */
-async function authFetch(path: string, body?: object): Promise<Response> {
+async function authFetch(
+  path: string,
+  body?: object,
+  init: RequestInit = {},
+): Promise<Response> {
   const headers = new Headers({ [APP_REQUEST_HEADER]: "1" });
   if (body) {
     headers.set("Content-Type", "application/json");
@@ -132,7 +182,7 @@ async function authFetch(path: string, body?: object): Promise<Response> {
     path,
     body
       ? { method: "POST", headers, body: JSON.stringify(body) }
-      : { headers },
+      : { ...init, headers },
   );
   if (!response.ok) {
     // The server gives the reason as plain text
@@ -174,6 +224,32 @@ export async function startSignIn(request: SignInRequest): Promise<string> {
   return authorizeUrl;
 }
 
+/** Requests a client credentials token. A refusal is an error with the text of the server. */
+export async function requestB2bToken(
+  request: B2bTokenRequest,
+): Promise<B2bToken> {
+  const response = await authFetch("/auth/b2b", request);
+  return response.json();
+}
+
+/**
+ * Reads the access token of the session for `server`. It does not go through
+ * the FHIR request log, and the caller must not store the token.
+ */
+export async function getToken(server: string): Promise<string> {
+  // A cached answer could hold an old token
+  const response = await authFetch(
+    `/auth/token?server=${encodeURIComponent(server)}`,
+    undefined,
+    { cache: "no-store" },
+  );
+  const { accessToken } = await response.json();
+  if (typeof accessToken !== "string") {
+    throw new Error("The answer has no access token");
+  }
+  return accessToken;
+}
+
 export async function signOut(server: string): Promise<void> {
   await authFetch("/auth/logout", { server });
 }
@@ -210,4 +286,45 @@ export function setStoredSignInFields(
   const record = readStoredRecord(SIGN_IN_STORAGE_KEY);
   record[server] = { clientId, scope, method };
   localStorage.setItem(SIGN_IN_STORAGE_KEY, JSON.stringify(record));
+}
+
+const B2B_STORAGE_KEY = "fhir-b2b-token";
+
+/** The values of the Provider Access card. They hold no secret. */
+export interface StoredB2bFields {
+  scope: string;
+  /** False sends no `hl7-b2b` object. */
+  sendObject: boolean;
+  /** Undefined when nothing usable is stored. The form then starts from defaults. */
+  hl7B2b: B2bObject | undefined;
+}
+
+export function getStoredB2bFields(server: string): StoredB2bFields {
+  const entry = readStoredRecord(B2B_STORAGE_KEY)[server] as
+    | { scope?: unknown; sendObject?: unknown; hl7B2b?: unknown }
+    | null
+    | undefined;
+  return {
+    scope:
+      typeof entry?.scope === "string" && entry.scope
+        ? entry.scope
+        : DEFAULT_B2B_SCOPE,
+    sendObject: entry?.sendObject !== false,
+    // An object with no organization_id does not count, so the form starts from the defaults
+    hl7B2b:
+      isB2bObject(entry?.hl7B2b) &&
+      typeof entry.hl7B2b.organization_id === "string" &&
+      entry.hl7B2b.organization_id !== ""
+        ? entry.hl7B2b
+        : undefined,
+  };
+}
+
+export function setStoredB2bFields(
+  server: string,
+  fields: StoredB2bFields,
+): void {
+  const record = readStoredRecord(B2B_STORAGE_KEY);
+  record[server] = fields;
+  localStorage.setItem(B2B_STORAGE_KEY, JSON.stringify(record));
 }

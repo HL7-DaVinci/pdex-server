@@ -506,6 +506,126 @@ export function emptyFieldCount(block: MemberBlock): number {
   ].filter((value) => !value).length;
 }
 
+export interface MissingElement {
+  part: "MemberPatient" | "CoverageToMatch" | "Consent";
+  /** The element path, for example `Patient.birthDate`. */
+  path: string;
+  profile: string;
+  message: string;
+}
+
+const HREX_PATIENT = "HRex Patient Demographics";
+const HREX_COVERAGE = "HRex Coverage";
+const TREATMENT_ATTESTATION = "Provider Treatment Attestation";
+const BIRTH_SEX_URL =
+  "http://hl7.org/fhir/us/core/StructureDefinition/us-core-birthsex";
+const IDENTIFIER_TYPE_SYSTEM = "http://terminology.hl7.org/CodeSystem/v2-0203";
+
+/** True when a value holds any text, number, or flag at any depth. */
+function hasContent(value: unknown): boolean {
+  if (typeof value === "string") return value.trim() !== "";
+  if (typeof value === "number" || typeof value === "boolean") return true;
+  if (Array.isArray(value)) return value.some(hasContent);
+  if (typeof value === "object" && value !== null) {
+    return Object.values(value).some(hasContent);
+  }
+  return false;
+}
+
+function entries(value: unknown): Node[] {
+  return Array.isArray(value)
+    ? value.filter(
+        (entry): entry is Node => typeof entry === "object" && entry !== null,
+      )
+    : [];
+}
+
+/**
+ * The elements that the IG profiles of the request require and the block
+ * lacks. It reads the block as untyped JSON, because the JSON editor can store
+ * any value, and some rules have a second way to pass that no form field shows.
+ * It checks only these elements and is not a validator.
+ */
+export function missingElements(block: MemberBlock): MissingElement[] {
+  const root = block as unknown as Node;
+  const found: MissingElement[] = [];
+  const miss = (
+    part: MissingElement["part"],
+    path: string,
+    profile: string,
+    alternative?: string,
+  ) =>
+    found.push({
+      part,
+      path,
+      profile,
+      message: `${path} is missing. ${profile} requires it${alternative ? `, or ${alternative}` : ""}.`,
+    });
+
+  // A name that holds only a use is no name
+  const names = entries(getAt(root, ["patient", "name"])).filter((name) =>
+    hasContent({ ...name, use: undefined }),
+  );
+  if (names.length === 0) {
+    miss("MemberPatient", "Patient.name", HREX_PATIENT);
+  } else {
+    if (names.some((name) => !hasContent(name.family))) {
+      miss("MemberPatient", "Patient.name.family", HREX_PATIENT);
+    }
+    if (names.some((name) => !hasContent(name.given))) {
+      miss("MemberPatient", "Patient.name.given", HREX_PATIENT);
+    }
+  }
+  if (!hasContent(getAt(root, ["patient", "birthDate"]))) {
+    miss("MemberPatient", "Patient.birthDate", HREX_PATIENT);
+  }
+  const hasBirthSex = entries(getAt(root, ["patient", "extension"])).some(
+    (extension) => extension.url === BIRTH_SEX_URL,
+  );
+  if (!hasContent(getAt(root, ["patient", "gender"])) && !hasBirthSex) {
+    miss(
+      "MemberPatient",
+      "Patient.gender",
+      HREX_PATIENT,
+      "the us-core-birthsex extension",
+    );
+  }
+  if (!entries(getAt(root, ["coverage", "payor"])).some(hasContent)) {
+    miss("CoverageToMatch", "Coverage.payor", HREX_COVERAGE);
+  }
+  const hasMemberIdentifier = entries(
+    getAt(root, ["coverage", "identifier"]),
+  ).some((identifier) =>
+    entries(getAt(identifier, ["type", "coding"])).some(
+      (coding) =>
+        coding.system === IDENTIFIER_TYPE_SYSTEM && coding.code === "MB",
+    ),
+  );
+  if (
+    !hasContent(getAt(root, ["coverage", "subscriberId"])) &&
+    !hasMemberIdentifier
+  ) {
+    miss(
+      "CoverageToMatch",
+      "Coverage.subscriberId",
+      HREX_COVERAGE,
+      "a Coverage.identifier of type MB",
+    );
+  }
+  if (!entries(getAt(root, ["consent", "performer"])).some(hasContent)) {
+    miss("Consent", "Consent.performer", TREATMENT_ATTESTATION);
+  }
+  if (!hasContent(getAt(root, ["consent", "dateTime"]))) {
+    miss("Consent", "Consent.dateTime", TREATMENT_ATTESTATION);
+  }
+  return found;
+}
+
+/** The one line that names the count of missing required elements. */
+export function missingCountText(count: number): string {
+  return `${count} required ${count === 1 ? "element" : "elements"} missing`;
+}
+
 export function memberLabel(block: MemberBlock): string {
   const { family, given } = fieldsFromBlock(block);
   if (family && given) return `${family}, ${given}`;

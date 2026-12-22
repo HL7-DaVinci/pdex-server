@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { ClinicalTable } from "@/components/clinical-table";
 import { CodeView } from "@/components/code-view";
 import { JsonEditorDialog } from "@/components/json-editor-dialog";
+import { Row, Rule } from "@/components/labeled-row";
 import { copy, KickOffAnswer } from "@/components/provider/request-review";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -25,60 +26,6 @@ import {
 } from "@/lib/data-export";
 
 const INSTANT_PLACEHOLDER = "2026-12-01T00:00:00Z";
-
-function Row({
-  label,
-  htmlFor,
-  compact,
-  children,
-}: {
-  label: string;
-  /** The first control is a line of text height (radio, check box), not an input. */
-  compact?: boolean;
-  /** The control of the label. A row with no single control is a group with this name. */
-  htmlFor?: string;
-  children: React.ReactNode;
-}) {
-  const labelId = useId();
-  const height = compact ? "h-4" : "h-9";
-  if (htmlFor) {
-    return (
-      <>
-        <Label htmlFor={htmlFor} className={`${height} font-mono text-xs`}>
-          {label}
-        </Label>
-        <div className="min-w-0 space-y-1">{children}</div>
-      </>
-    );
-  }
-  return (
-    <>
-      <span
-        id={labelId}
-        className={`flex ${height} items-center font-mono text-xs leading-none font-medium`}
-      >
-        {label}
-      </span>
-      <fieldset aria-labelledby={labelId} className="min-w-0 space-y-1">
-        {children}
-      </fieldset>
-    </>
-  );
-}
-
-function Rule({
-  children,
-  spaced,
-}: {
-  children: React.ReactNode;
-  spaced?: boolean;
-}) {
-  return (
-    <p className={`${spaced ? "pt-2 " : ""}text-xs text-muted-foreground`}>
-      {children}
-    </p>
-  );
-}
 
 function InstantField({
   id,

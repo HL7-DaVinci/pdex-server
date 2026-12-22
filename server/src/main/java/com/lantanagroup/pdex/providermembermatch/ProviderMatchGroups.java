@@ -3,7 +3,9 @@ package com.lantanagroup.pdex.providermembermatch;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.Set;
 
+import org.hl7.fhir.instance.model.api.IBaseResource;
 import org.hl7.fhir.r4.model.CodeableConcept;
 import org.hl7.fhir.r4.model.Coding;
 import org.hl7.fhir.r4.model.Extension;
@@ -24,6 +26,8 @@ public final class ProviderMatchGroups {
 
   public static final String MATCH_PROFILE = "http://hl7.org/fhir/us/davinci-pdex/StructureDefinition/pdex-provider-member-match";
   public static final String NO_MATCH_PROFILE = "http://hl7.org/fhir/us/davinci-pdex/StructureDefinition/pdex-provider-member-no-match";
+  public static final String PROVIDER_GROUP_PROFILE = "http://hl7.org/fhir/us/davinci-pdex/StructureDefinition/pdex-provider-group";
+  public static final String TREATMENT_RELATIONSHIP_PROFILE = "http://hl7.org/fhir/us/davinci-pdex/StructureDefinition/pdex-treatment-relationship";
 
   public static final String OPT_OUT_PROFILE = "http://hl7.org/fhir/us/davinci-pdex/StructureDefinition/pdex-member-opt-out";
   private static final String OPT_OUT_SCOPE_SYSTEM = "http://hl7.org/fhir/us/davinci-pdex/CodeSystem/opt-out-scope";
@@ -35,17 +39,28 @@ public final class ProviderMatchGroups {
 
   private ProviderMatchGroups() {}
 
-  /** Returns the Groups to emit, matched first. The matched Group is always returned. */
-  public static List<Group> build(List<Evaluated> members, Identifier requester, Reference payer, Date now) {
-    Group matched = newGroup(MATCH_PROFILE, "match", "Matched", "Matched Members", requester, payer);
-    if (requester != null) {
+  /** True when the resource has one of the profiles, with any version. */
+  public static boolean hasProfile(IBaseResource resource, Set<String> profiles) {
+    return resource.getMeta().getProfile().stream()
+        .anyMatch(p -> p.hasValue() && profiles.contains(p.getValue().split("\\|", 2)[0]));
+  }
+
+  /**
+   * Returns the Groups to emit, matched first. The matched Group is always returned. The owner identifier is null for
+   * a request with no claims. When it is present, it is on each Group and it is the requester of the matched Group.
+   */
+  public static List<Group> build(List<Evaluated> members, Identifier requester, Reference payer, Date now,
+      Identifier owner) {
+    Group matched = newGroup(MATCH_PROFILE, "match", "Matched", "Matched Members", requester, payer, owner);
+    Identifier matchedRequester = owner != null ? owner : requester;
+    if (matchedRequester != null) {
       matched.addCharacteristic()
           .setCode(concept("match", "Matched"))
-          .setValue(new Reference().setIdentifier(requester))
+          .setValue(new Reference().setIdentifier(matchedRequester))
           .setExclude(false)
           .setPeriod(new Period().setStart(now));
     }
-    Group nonMatched = newGroup(NO_MATCH_PROFILE, "nomatch", "Not Matched", "Non Matched Members", requester, payer);
+    Group nonMatched = newGroup(NO_MATCH_PROFILE, "nomatch", "Not Matched", "Non Matched Members", requester, payer, owner);
 
     Group optOut = new Group()
         .setActive(true)
@@ -54,6 +69,9 @@ public final class ProviderMatchGroups {
         .setCode(concept("consentconstraint", "Consent Constraint"))
         .setManagingEntity(payer);
     optOut.getMeta().addProfile(OPT_OUT_PROFILE);
+    if (owner != null) {
+      optOut.addIdentifier(owner);
+    }
     optOut.addCharacteristic()
         .setCode(concept("consentconstraint", "Consent Constraint"))
         .setValue(new CodeableConcept().addCoding(new Coding(OPT_OUT_SCOPE_SYSTEM, "purpose-specific", null)))
@@ -141,7 +159,8 @@ public final class ProviderMatchGroups {
     }
   }
 
-  private static Group newGroup(String profile, String code, String display, String name, Identifier requester, Reference payer) {
+  private static Group newGroup(String profile, String code, String display, String name, Identifier requester,
+      Reference payer, Identifier owner) {
     Group group = new Group()
         .setType(GroupType.PERSON)
         .setActual(true)
@@ -149,6 +168,9 @@ public final class ProviderMatchGroups {
         .setName(name)
         .setManagingEntity(payer);
     group.getMeta().addProfile(profile);
+    if (owner != null) {
+      group.addIdentifier(owner);
+    }
     if (requester != null) {
       group.addIdentifier(requester);
     }

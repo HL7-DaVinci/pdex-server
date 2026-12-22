@@ -10,7 +10,6 @@ import org.hl7.fhir.r4.model.Consent;
 import org.hl7.fhir.r4.model.Coverage;
 import org.hl7.fhir.r4.model.Group;
 import org.hl7.fhir.r4.model.Organization;
-import org.hl7.fhir.r4.model.Parameters;
 import org.hl7.fhir.r4.model.Parameters.ParametersParameterComponent;
 import org.hl7.fhir.r4.model.Patient;
 import org.hl7.fhir.r4.model.Resource;
@@ -19,6 +18,7 @@ import org.slf4j.LoggerFactory;
 
 import com.lantanagroup.pdex.common.AsyncJobStatus;
 import com.lantanagroup.pdex.common.PayerResolver;
+import com.lantanagroup.pdex.common.ProviderAccessOwner;
 
 import ca.uhn.fhir.batch2.api.IJobCoordinator;
 import ca.uhn.fhir.batch2.model.JobInstanceStartRequest;
@@ -59,26 +59,40 @@ public class ProviderMemberMatchProvider {
       @OperationParam(name = "MemberBundle", min = 0, max = OperationParam.MAX_UNLIMITED) List<ParametersParameterComponent> memberBundles,
       ServletRequestDetails theRequestDetails) {
 
+    ProviderAccessOwner access = ProviderAccessOwner.of(theRequestDetails);
+    String owner = null;
+    if (access != null) {
+      owner = access.requireOwner();
+      // The token that starts the job must be able to poll it and read its files, which are Group files.
+      if (!access.covers("Group")) {
+        throw ProviderAccessOwner.insufficientScope("The scopes of the access token do not cover Group: a system scope of "
+            + "Group or of * with the letter r is required to read the status and the result files of this operation");
+      }
+    }
     validateMemberBundles(memberBundles);
     String serverBase = StringUtils.removeEnd(theRequestDetails.getServerBaseForRequest(), "/");
     String payerOrganization = payerOfRequest(memberBundles, serverBase);
 
-    Parameters request = new Parameters();
-    memberBundles.forEach(request::addParameter);
-
     ProviderMemberMatchJobParameters jobParameters = new ProviderMemberMatchJobParameters();
-    jobParameters.setRequestParameters(ctx.newJsonParser().encodeResourceToString(request));
+    // The whole body, because the reasons file names a member by its position in the request.
+    jobParameters.setRequestParameters(ctx.newJsonParser().encodeResourceToString(theRequestDetails.getResource()));
     jobParameters.setOriginalRequestUrl(theRequestDetails.getCompleteUrl());
     jobParameters.setRequestDate(new Date());
     jobParameters.setPayerOrganization(payerOrganization);
     jobParameters.setServerBase(serverBase);
+    jobParameters.setOwner(owner);
 
     JobInstanceStartRequest startRequest = new JobInstanceStartRequest();
     startRequest.setJobDefinitionId(ProviderMemberMatchCtx.PROVIDER_MEMBER_MATCH);
     startRequest.setParameters(jobParameters);
     Batch2JobStartResponse response = jobCoordinator.startInstance(theRequestDetails, startRequest);
-    logger.info("Started provider member match job {} for {} member bundle(s)",
-        response.getInstanceId(), memberBundles.size());
+    if (access == null) {
+      logger.info("Started provider member match job {} for {} member bundle(s)",
+          response.getInstanceId(), memberBundles.size());
+    } else {
+      logger.info("Started provider member match job {} for {} member bundle(s) by organization_id {} client_id {}",
+          response.getInstanceId(), memberBundles.size(), access.owner(), access.clientId());
+    }
 
     String pollLocation = UrlUtil.sanitizeHeaderValue(serverBase + "/" + OPERATION_PROVIDER_MEMBER_MATCH_POLL_STATUS
         + "?" + JpaConstants.PARAM_EXPORT_POLL_STATUS_JOB_ID + "=" + response.getInstanceId());
@@ -95,7 +109,10 @@ public class ProviderMemberMatchProvider {
     if (theJobId == null || StringUtils.isBlank(theJobId.getValueAsString())) {
       throw new InvalidRequestException("The parameter " + JpaConstants.PARAM_EXPORT_POLL_STATUS_JOB_ID + " is required");
     }
-    asyncJobStatus.respond(theRequestDetails, theJobId.getValueAsString(), ProviderMemberMatchCtx.PROVIDER_MEMBER_MATCH);
+    // The reasons file tells facts about members of the result Groups, so the Group rule covers each file.
+    asyncJobStatus.respond(theRequestDetails, theJobId.getValueAsString(), ProviderMemberMatchCtx.PROVIDER_MEMBER_MATCH,
+        info -> new AsyncJobStatus.JobAccess(
+            info.getParameters(ProviderMemberMatchJobParameters.class).getOwner(), List.of("Group")));
   }
 
   private void validateMemberBundles(List<ParametersParameterComponent> memberBundles) {

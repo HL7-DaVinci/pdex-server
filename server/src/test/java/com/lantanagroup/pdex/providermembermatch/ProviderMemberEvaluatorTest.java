@@ -1,6 +1,7 @@
 package com.lantanagroup.pdex.providermembermatch;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -13,12 +14,14 @@ import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 import org.hl7.fhir.instance.model.api.IIdType;
 import org.hl7.fhir.r4.model.Consent;
 import org.hl7.fhir.r4.model.Coverage;
 import org.hl7.fhir.r4.model.DateType;
 import org.hl7.fhir.r4.model.Group;
+import org.hl7.fhir.r4.model.OperationOutcome.IssueType;
 import org.hl7.fhir.r4.model.Organization;
 import org.hl7.fhir.r4.model.Patient;
 import org.hl7.fhir.r4.model.Practitioner;
@@ -156,18 +159,83 @@ class ProviderMemberEvaluatorTest {
     assertEquals(Bucket.MATCHED, evaluate(BASE + "/Organization/payer-a").bucket());
   }
 
+  @Test
+  void eachIdentityReasonGivesItsCode() {
+    assertNotMatched(IssueType.NOTFOUND, "the payor is not the payer of the request",
+        evaluate(member(), c -> c.setPayor(new ArrayList<>(List.of(new Reference().setDisplay("Other plan")))), a -> { }));
+    assertNotMatched(IssueType.NOTFOUND, "no member id in the submitted Coverage",
+        evaluate(member(), c -> c.setSubscriberId(null), a -> { }));
+
+    Patient otherBirthDate = member();
+    otherBirthDate.setBirthDateElement(new DateType("1990-05-06"));
+    assertNotMatched(IssueType.NOTFOUND, "birth date differs", evaluate(otherBirthDate, c -> { }, a -> { }));
+    Patient otherFamily = member();
+    otherFamily.getNameFirstRep().setFamily("Roe");
+    assertNotMatched(IssueType.NOTFOUND, "family name differs", evaluate(otherFamily, c -> { }, a -> { }));
+
+    when(coverageDao.search(any(SearchParameterMap.class), any(RequestDetails.class)))
+        .thenReturn(new SimpleBundleProvider(List.of(stored, stored.copy())));
+    assertNotMatched(IssueType.MULTIPLEMATCHES, "more than one Coverage with this member id for the payer", evaluate());
+
+    stored.setStatus(Coverage.CoverageStatus.CANCELLED);
+    when(coverageDao.search(any(SearchParameterMap.class), any(RequestDetails.class)))
+        .thenReturn(new SimpleBundleProvider(List.of(stored)));
+    assertNotMatched(IssueType.NOTFOUND, "no active Coverage with this member id for the payer", evaluate());
+  }
+
+  @Test
+  void eachAttestationReasonIsABusinessRule() {
+    assertNotMatched(IssueType.BUSINESSRULE, "attestation is not active",
+        evaluate(member(), c -> { }, a -> a.setStatus(Consent.ConsentState.INACTIVE)));
+    assertNotMatched(IssueType.BUSINESSRULE, "attestation is deny",
+        evaluate(member(), c -> { }, a -> a.getProvision().setType(Consent.ConsentProvisionType.DENY)));
+    assertNotMatched(IssueType.BUSINESSRULE, "no NPI in the attestation",
+        evaluate(member(), c -> { }, a -> a.getPerformer().clear()));
+    assertNotMatched(IssueType.BUSINESSRULE, "no NPI in common with the treatment relationship list", evaluate());
+
+    when(daoRegistry.getResourceDao(Group.class).search(any(SearchParameterMap.class), any(RequestDetails.class)))
+        .thenReturn(new SimpleBundleProvider(List.of()));
+    assertNotMatched(IssueType.BUSINESSRULE, "no treatment relationship list for the member", evaluate());
+  }
+
+  @Test
+  void matchedOutcomeHasNoReason() {
+    Practitioner practitioner = new Practitioner();
+    practitioner.addIdentifier().setSystem(NPI_SYSTEM).setValue(NPI);
+    when(practitionerDao.read(any(IIdType.class), any(RequestDetails.class))).thenReturn(practitioner);
+
+    ProviderMemberEvaluator.Outcome outcome = evaluate();
+    assertEquals(Bucket.MATCHED, outcome.bucket());
+    assertNull(outcome.code());
+    assertNull(outcome.reason());
+  }
+
+  private static void assertNotMatched(IssueType code, String reason, ProviderMemberEvaluator.Outcome outcome) {
+    assertEquals(Bucket.NOT_MATCHED, outcome.bucket());
+    assertEquals(code, outcome.code());
+    assertEquals(reason, outcome.reason());
+  }
+
   private ProviderMemberEvaluator.Outcome evaluate() {
     return evaluate("Organization/payer-a");
   }
 
   private ProviderMemberEvaluator.Outcome evaluate(String payor) {
+    return evaluate(member(), c -> c.setPayor(new ArrayList<>(List.of(new Reference(payor)))), a -> { });
+  }
+
+  private ProviderMemberEvaluator.Outcome evaluate(Patient submittedMember, Consumer<Coverage> coverageChange,
+      Consumer<Consent> attestationChange) {
     Coverage submitted = new Coverage();
     submitted.setSubscriberId("M1");
-    submitted.addPayor(new Reference(payor));
+    submitted.addPayor(new Reference("Organization/payer-a"));
+    coverageChange.accept(submitted);
     Consent attestation = new Consent();
     attestation.setStatus(Consent.ConsentState.ACTIVE);
     attestation.addPerformer().getIdentifier().setSystem(NPI_SYSTEM).setValue(NPI);
-    return new ProviderMemberEvaluator(daoRegistry, "Organization/payer-a", BASE).evaluate(member(), submitted, attestation);
+    attestationChange.accept(attestation);
+    return new ProviderMemberEvaluator(daoRegistry, "Organization/payer-a", BASE)
+        .evaluate(submittedMember, submitted, attestation);
   }
 
   private static Patient member() {

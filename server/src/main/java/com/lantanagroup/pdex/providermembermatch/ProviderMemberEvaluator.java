@@ -22,6 +22,7 @@ import org.hl7.fhir.r4.model.Coverage;
 import org.hl7.fhir.r4.model.HumanName;
 import org.hl7.fhir.r4.model.IdType;
 import org.hl7.fhir.r4.model.Identifier;
+import org.hl7.fhir.r4.model.OperationOutcome.IssueType;
 import org.hl7.fhir.r4.model.Patient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -42,16 +43,22 @@ public class ProviderMemberEvaluator {
 
   public enum Bucket { MATCHED, NOT_MATCHED, CONSENT_CONSTRAINED }
 
-  /** patientId is the relative reference of the stored Patient. It is null for NOT_MATCHED. */
-  public record Outcome(Bucket bucket, String patientId) {
-    public static Outcome notMatched() {
-      return new Outcome(Bucket.NOT_MATCHED, null);
+  /**
+   * patientId is the relative reference of the stored Patient. It is null for NOT_MATCHED. code and reason tell why a
+   * member is NOT_MATCHED, and are null for the other buckets.
+   */
+  public record Outcome(Bucket bucket, String patientId, IssueType code, String reason) {
+    public Outcome(Bucket bucket, String patientId) {
+      this(bucket, patientId, null, null);
+    }
+
+    public static Outcome notMatched(IssueType code, String reason) {
+      return new Outcome(Bucket.NOT_MATCHED, null, code, reason);
     }
   }
 
   private static final String NPI_SYSTEM = "http://hl7.org/fhir/sid/us-npi";
   private static final String ATTRIBUTION_SYSTEM = "http://hl7.org/fhir/us/davinci-pdex/CodeSystem/PdexMemberAttributionCS";
-  private static final String TREATMENT_RELATIONSHIP_PROFILE = "http://hl7.org/fhir/us/davinci-pdex/StructureDefinition/pdex-treatment-relationship";
   private static final int SEARCH_LIMIT = 1000;
   private static final Pattern RELATIVE_REFERENCE = Pattern.compile("^[A-Za-z]+/[^/:#?]+(/_history/[^/]+)?$");
 
@@ -76,11 +83,11 @@ public class ProviderMemberEvaluator {
   }
 
   public Outcome evaluate(Patient memberPatient, Coverage coverageToMatch, Consent attestation) {
-    Patient storedPatient = matchMember(memberPatient, coverageToMatch);
-    if (storedPatient == null) {
-      return Outcome.notMatched();
+    Outcome identity = matchMember(memberPatient, coverageToMatch);
+    if (identity.bucket() == Bucket.NOT_MATCHED) {
+      return identity;
     }
-    String patientId = storedPatient.getIdElement().toUnqualifiedVersionless().getValue();
+    String patientId = identity.patientId();
     String memberId = memberIdOf(coverageToMatch);
 
     if (optOut.isOptedOut(patientId, new Date())) {
@@ -89,8 +96,7 @@ public class ProviderMemberEvaluator {
     }
     String failure = treatmentRelationshipFailure(patientId, attestation);
     if (failure != null) {
-      notMatched(memberId, failure);
-      return Outcome.notMatched();
+      return notMatched(memberId, IssueType.BUSINESSRULE, failure);
     }
     return new Outcome(Bucket.MATCHED, patientId);
   }
@@ -140,7 +146,7 @@ public class ProviderMemberEvaluator {
   private List<Group> findTreatmentRelationshipLists(String patientId) {
     SearchParameterMap map = new SearchParameterMap().add("characteristic", new TokenParam(ATTRIBUTION_SYSTEM, "pdex-member"));
     return searchAll(Group.class, map).stream()
-        .filter(g -> g.getMeta().hasProfile(TREATMENT_RELATIONSHIP_PROFILE))
+        .filter(g -> g.getMeta().hasProfile(ProviderMatchGroups.TREATMENT_RELATIONSHIP_PROFILE))
         .filter(g -> g.hasManagingEntity() && PayerResolver.namesPayer(g.getManagingEntity(), payer, serverBase))
         .filter(g -> !g.hasActive() || g.getActive())
         .filter(g -> g.getCharacteristic().stream().anyMatch(c ->
@@ -194,12 +200,13 @@ public class ProviderMemberEvaluator {
     }
   }
 
-  private Patient matchMember(Patient submitted, Coverage coverageToMatch) {
+  /** Gives MATCHED with the stored Patient when the member identity matches, before the attestation check. */
+  private Outcome matchMember(Patient submitted, Coverage coverageToMatch) {
     String memberId = memberIdOf(coverageToMatch);
     Organization payor = payerResolver.resolve(
         coverageToMatch.hasPayor() ? coverageToMatch.getPayorFirstRep() : null, serverBase);
     if (payor == null || !payerOrganization.equals("Organization/" + payor.getIdElement().getIdPart())) {
-      return notMatched(memberId, "the payor is not the payer of the request");
+      return notMatched(memberId, IssueType.NOTFOUND, "the payor is not the payer of the request");
     }
     TokenOrListParam identifiers = new TokenOrListParam();
     for (Identifier identifier : coverageToMatch.getIdentifier()) {
@@ -211,7 +218,7 @@ public class ProviderMemberEvaluator {
       identifiers.add(null, coverageToMatch.getSubscriberId());
     }
     if (identifiers.getValuesAsQueryTokens().isEmpty()) {
-      return notMatched(memberId, "no member id in the submitted Coverage");
+      return notMatched(memberId, IssueType.NOTFOUND, "no member id in the submitted Coverage");
     }
 
     SearchParameterMap map = new SearchParameterMap().add("identifier", identifiers);
@@ -220,28 +227,28 @@ public class ProviderMemberEvaluator {
         .filter(c -> c.getPayor().stream().anyMatch(p -> PayerResolver.namesPayer(p, payer, serverBase)))
         .toList();
     if (ours.isEmpty()) {
-      return notMatched(memberId, "no active Coverage with this member id for the payer");
+      return notMatched(memberId, IssueType.NOTFOUND, "no active Coverage with this member id for the payer");
     }
     if (ours.size() > 1) {
-      return notMatched(memberId, "more than one Coverage with this member id for the payer");
+      return notMatched(memberId, IssueType.MULTIPLEMATCHES, "more than one Coverage with this member id for the payer");
     }
 
     Patient stored = daoRegistry.getResourceDao(Patient.class)
         .read(new IdType(ours.get(0).getBeneficiary().getReference()), new SystemRequestDetails());
     if (!stored.hasBirthDate() || !submitted.hasBirthDate()
         || !stored.getBirthDateElement().getValueAsString().equals(submitted.getBirthDateElement().getValueAsString())) {
-      return notMatched(memberId, "birth date differs");
+      return notMatched(memberId, IssueType.NOTFOUND, "birth date differs");
     }
     Set<String> storedFamilies = familyNames(stored);
     if (familyNames(submitted).stream().noneMatch(storedFamilies::contains)) {
-      return notMatched(memberId, "family name differs");
+      return notMatched(memberId, IssueType.NOTFOUND, "family name differs");
     }
-    return stored;
+    return new Outcome(Bucket.MATCHED, stored.getIdElement().toUnqualifiedVersionless().getValue());
   }
 
-  private static <T> T notMatched(String memberId, String reason) {
+  private static Outcome notMatched(String memberId, IssueType code, String reason) {
     logger.info("Provider member match: member id {} not matched: {}", memberId, reason);
-    return null;
+    return Outcome.notMatched(code, reason);
   }
 
   private static Set<String> familyNames(Patient patient) {

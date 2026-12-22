@@ -3,6 +3,7 @@ package com.lantanagroup.pdex.common;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import org.apache.commons.lang3.StringUtils;
 import org.hl7.fhir.instance.model.api.IBaseOperationOutcome;
@@ -51,7 +52,12 @@ public class AsyncJobStatus {
     this.requiresAccessToken = requiresAccessToken;
   }
 
-  public void respond(ServletRequestDetails details, String jobId, String jobDefinitionId) throws IOException {
+  /** The owner value of a job, or null for a job made with no claims, and the resource types of its files. */
+  public record JobAccess(String owner, List<String> resourceTypes) {
+  }
+
+  public void respond(ServletRequestDetails details, String jobId, String jobDefinitionId,
+      Function<JobInstance, JobAccess> accessOf) throws IOException {
     HttpServletResponse response = details.getServletResponse();
     details.getServer().addHeadersToResponse(response);
 
@@ -59,7 +65,11 @@ public class AsyncJobStatus {
     // A job id of another operation is reported as unknown so that this URL cannot read or cancel it.
     if (!jobDefinitionId.equals(info.getJobDefinitionId())
         || info.isCancelled() || info.getStatus() == StatusEnum.CANCELLED) {
-      throw new ResourceNotFoundException("Job instance <" + jobId + "> is unknown or cancelled");
+      throw unknown(jobId);
+    }
+    ProviderAccessOwner access = ProviderAccessOwner.of(details);
+    if (access != null) {
+      checkAccess(access, jobId, accessOf.apply(info));
     }
 
     if (details.getRequestType() == RequestTypeEnum.DELETE) {
@@ -81,6 +91,25 @@ public class AsyncJobStatus {
         response.addHeader(Constants.HEADER_RETRY_AFTER, "2");
       }
     }
+  }
+
+  /**
+   * A job of another owner, or of no owner, is unknown to a request with claims, as a job of another operation is.
+   * The token must then cover each type of the files of the job.
+   */
+  private static void checkAccess(ProviderAccessOwner access, String jobId, JobAccess job) {
+    if (job.owner() == null || !job.owner().equals(access.owner())) {
+      throw unknown(jobId);
+    }
+    List<String> uncovered = job.resourceTypes().stream().filter(type -> !access.covers(type)).toList();
+    if (!uncovered.isEmpty()) {
+      throw ProviderAccessOwner.insufficientScope("The scopes of the access token do not cover these types of the job: "
+          + String.join(", ", uncovered));
+    }
+  }
+
+  private static ResourceNotFoundException unknown(String jobId) {
+    return new ResourceNotFoundException("Job instance <" + jobId + "> is unknown or cancelled");
   }
 
   private void writeManifest(ServletRequestDetails details, HttpServletResponse response, JobInstance info)

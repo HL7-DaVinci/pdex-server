@@ -62,23 +62,47 @@ class DavinciDataExportRequestTest {
 
   @Test
   void noTypeGivesAllTypes() {
-    assertEquals(DavinciDataExportRequest.ALL_TYPES, DavinciDataExportRequest.resourceTypes(List.of()));
+    assertEquals(DavinciDataExportRequest.ALL_TYPES, DavinciDataExportRequest.resourceTypes(List.of(), DavinciDataExportRequest.ALL_TYPES));
     assertEquals(28, DavinciDataExportRequest.ALL_TYPES.size());
   }
 
   @Test
   void repeatedTypeValuesAreJoinedInTheOrderOfAllTypes() {
     assertEquals(List.of("Condition", "Patient", "Provenance"),
-        DavinciDataExportRequest.resourceTypes(List.of("Provenance,Patient", "Condition")));
+        DavinciDataExportRequest.resourceTypes(List.of("Provenance,Patient", "Condition"), DavinciDataExportRequest.ALL_TYPES));
   }
 
   @Test
   void unknownTypeAndOnlySupportingTypesAreRefused() {
-    assertThrows(InvalidRequestException.class, () -> DavinciDataExportRequest.resourceTypes(List.of("Consent")));
+    assertThrows(InvalidRequestException.class, () -> DavinciDataExportRequest.resourceTypes(List.of("Consent"), DavinciDataExportRequest.ALL_TYPES));
     assertThrows(InvalidRequestException.class,
-        () -> DavinciDataExportRequest.resourceTypes(List.of("Organization,Practitioner")));
+        () -> DavinciDataExportRequest.resourceTypes(List.of("Organization,Practitioner"), DavinciDataExportRequest.ALL_TYPES));
     assertEquals(List.of("Coverage", "Organization"),
-        DavinciDataExportRequest.resourceTypes(List.of("Organization,Coverage")));
+        DavinciDataExportRequest.resourceTypes(List.of("Organization,Coverage"), DavinciDataExportRequest.ALL_TYPES));
+  }
+
+  @Test
+  void noTypeGivesTheDefaultTypesAndTheyMustHoldAMemberType() {
+    assertEquals(List.of("Coverage", "Group"),
+        DavinciDataExportRequest.resourceTypes(List.of(), List.of("Coverage", "Group")));
+    InvalidRequestException e = assertThrows(InvalidRequestException.class,
+        () -> DavinciDataExportRequest.resourceTypes(List.of(), List.of("Organization")));
+    assertTrue(e.getMessage().startsWith("Organization are exported only"), e.getMessage());
+  }
+
+  @Test
+  void uncoveredTypesOfTypeAndTypeFilterAreNamedOnce() {
+    assertEquals(List.of("Condition", "Observation", "Encounter"),
+        DavinciDataExportRequest.uncoveredTypes(List.of("Patient, Condition", "Observation,Condition"),
+            List.of("Encounter?status=finished", "Patient?_id=1", "Observation?code=1", "no-question-mark"),
+            type -> type.equals("Patient")));
+    assertEquals(List.of(), DavinciDataExportRequest.uncoveredTypes(List.of("Patient"), List.of(), type -> true));
+  }
+
+  @Test
+  void blankTypeNamesAreNotNamedAsUncovered() {
+    assertEquals(List.of("Observation"), DavinciDataExportRequest.uncoveredTypes(
+        List.of(",Patient, ,Observation"), List.of(), type -> type.equals("Patient")));
   }
 
 }

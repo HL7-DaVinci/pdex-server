@@ -6,6 +6,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
+import { LogOut } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -177,14 +178,25 @@ export function SignInButton({
 
 /**
  * Signs out at `server`, reloads the server data and the status, then goes to
- * the start route.
+ * the start route. With `reloadPage`, the app loads the start page again
+ * instead, so that no data of the token stays in memory.
  */
-export function SignOutButton({ server }: { server: string }) {
+export function SignOutButton({
+  server,
+  reloadPage,
+}: {
+  server: string;
+  reloadPage?: boolean;
+}) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const signOutMutation = useMutation({
     mutationFn: () => signOut(server),
     onSuccess: async () => {
+      if (reloadPage) {
+        window.location.assign("/");
+        return;
+      }
       // The start route sends a signed-in member to /patient, so it must see
       // the status after the sign-out
       await reload(queryClient, server);
@@ -205,6 +217,7 @@ export function SignOutButton({ server }: { server: string }) {
         onClick={() => signOutMutation.mutate()}
         disabled={signOutMutation.isPending}
       >
+        <LogOut aria-hidden />
         Sign out
       </Button>
     </>
@@ -427,11 +440,14 @@ function SignedIn({ server, status }: SignInPartProps) {
         />
       )}
       {status.patientMissing && (
-        <p className="text-xs text-warning">
+        <p className="text-xs text-warning-text">
           The authorization server granted a patient scope but sent no patient.
         </p>
       )}
-      <SignOutButton server={server} />
+      <SignOutButton
+        server={server}
+        reloadPage={status.grant === "client_credentials"}
+      />
     </>
   );
 }

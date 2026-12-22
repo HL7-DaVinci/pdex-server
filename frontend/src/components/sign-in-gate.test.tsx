@@ -3,13 +3,25 @@ import {
   QueryClientProvider,
   useQuery,
 } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fhirFetch } from "@/hooks/use-fhir-api";
 import { useFhirServer } from "@/hooks/use-fhir-server";
 import { DEFAULT_SIGN_IN_SCOPE } from "@/lib/sign-in";
 import { SignedInUser, SignInGate, useSignInRequired } from "./sign-in-gate";
+
+vi.mock("@/components/code-view", () => ({
+  CodeView: ({ value, label }: { value: string; label: string }) => (
+    <section aria-label={label}>{value}</section>
+  ),
+}));
 
 const navigate = vi.hoisted(() => vi.fn());
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
@@ -388,8 +400,9 @@ describe("SignInGate", () => {
       expect(screen.getByRole("heading", { name })).toBeInTheDocument();
     }
     expect(
-      screen.getByText("The B2B sign-in is not built.", { exact: false }),
+      screen.getByText("The app found no B2B token for this server."),
     ).toBeInTheDocument();
+    expect(screen.queryByText("X-Bypass-Auth")).toBeNull();
     expect(screen.getAllByText("Not built.")).toHaveLength(1);
     expect(screen.queryByRole("combobox")).toBeNull();
   });
@@ -428,7 +441,288 @@ describe("SignInGate", () => {
   });
 });
 
+describe("SignInGate, Provider Access card", () => {
+  beforeEach(() => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        url.startsWith("/auth/status")
+          ? new Response(JSON.stringify(status))
+          : new Response(null, { status: 401 }),
+      ),
+    );
+  });
+
+  it("shows the token form when the B2B token is offered", async () => {
+    status = {
+      ...offered,
+      udapB2b: {
+        offered: true,
+        tokenEndpoint: "https://auth.example.org/token",
+        registrationEndpoint: "https://auth.example.org/register",
+        clientUri: "https://app.example.org/b2b",
+      },
+    };
+    renderGate();
+
+    expect(
+      await screen.findByRole("button", { name: "Request token" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("X-Bypass-Auth")).toBeNull();
+  });
+
+  it("reads the people only for the own server with the people flag", async () => {
+    const b2b = {
+      offered: true,
+      tokenEndpoint: "https://auth.example.org/token",
+      registrationEndpoint: "https://auth.example.org/register",
+    };
+    status = { ...offered, udapB2b: b2b };
+    const config = window.APP_CONFIG;
+    const peopleReads = () =>
+      vi.mocked(fetch).mock.calls.filter(([url]) => url === "/auth/people");
+    const stub = () =>
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) =>
+          url.startsWith("/auth/status")
+            ? new Response(JSON.stringify(status))
+            : url === "/auth/people"
+              ? new Response(
+                  JSON.stringify({ practitioners: [], patients: [] }),
+                )
+              : new Response(null, { status: 401 }),
+        ),
+      );
+    try {
+      window.APP_CONFIG = { ...config, login: { people: true } };
+      stub();
+      renderGate();
+      await screen.findByRole("button", { name: "Request token" });
+      expect(peopleReads()).toHaveLength(1);
+
+      cleanup();
+      selectOtherServer();
+      stub();
+      renderGate();
+      await screen.findByRole("button", { name: "Request token" });
+      expect(peopleReads()).toHaveLength(0);
+    } finally {
+      window.APP_CONFIG = config;
+    }
+  });
+
+  it("shows the reason and the bypass header text of the own server when it is not offered", async () => {
+    status = {
+      ...offered,
+      udapB2b: { offered: false, reason: "This app has no UDAP certificate" },
+    };
+    renderGate();
+
+    expect(
+      await screen.findByText("This app has no UDAP certificate"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("X-Bypass-Auth")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Request token" })).toBeNull();
+  });
+
+  it("shows the reason without the bypass header text on another server", async () => {
+    selectOtherServer();
+    status = {
+      ...offered,
+      udapB2b: {
+        offered: false,
+        reason: "The server publishes no UDAP metadata",
+      },
+    };
+    renderGate();
+
+    expect(
+      await screen.findByText("The server publishes no UDAP metadata"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("X-Bypass-Auth")).toBeNull();
+  });
+});
+
+describe("SignInGate, end of a B2B token", () => {
+  it("shows the sign-in page again at the end time", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const udapB2b = {
+        offered: true,
+        tokenEndpoint: "https://auth.example.org/token",
+        registrationEndpoint: "https://auth.example.org/register",
+      };
+      status = {
+        ...offered,
+        signedIn: true,
+        grant: "client_credentials",
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        udapB2b,
+      };
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) =>
+          url.startsWith("/auth/status")
+            ? new Response(JSON.stringify(status))
+            : new Response(null, { status: 401 }),
+        ),
+      );
+      renderWithQueries(
+        <>
+          <SignInGate onOpenSettings={vi.fn()}>
+            <p>{content}</p>
+          </SignInGate>
+          <SignedInUser />
+        </>,
+      );
+      await screen.findByText(content);
+
+      status = { ...offered, signedIn: false, udapB2b };
+      await vi.advanceTimersByTimeAsync(61_000);
+
+      expect(
+        await screen.findByRole("button", { name: "Request token" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(content)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("SignedInUser", () => {
+  const b2bStatus = {
+    ...offered,
+    signedIn: true,
+    grant: "client_credentials",
+    scope: "system/*.rs",
+  };
+
+  it("shows the Provider Access badge and the organization_id as sent for a B2B token", async () => {
+    status = { ...b2bStatus, hl7B2b: { organization_id: "org-1" } };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(status))),
+    );
+    renderWithQueries(<SignedInUser />);
+
+    expect(await screen.findByText("Provider Access")).toBeInTheDocument();
+    expect(screen.getByText("org-1")).toBeInTheDocument();
+    expect(screen.queryByText("Patient Access")).toBeNull();
+  });
+
+  const NPI_ID = "urn:oid:2.16.840.1.113883.4.6#0000000001";
+
+  it.each([
+    {
+      case: "the name and the NPI of an id in the NPI form",
+      hl7B2b: { organization_id: NPI_ID, organization_name: "Test Clinic" },
+      shown: ["Test Clinic", "NPI 0000000001"],
+      title: NPI_ID,
+    },
+    {
+      case: "the NPI alone for a blank name",
+      hl7B2b: { organization_id: NPI_ID, organization_name: " " },
+      shown: ["NPI 0000000001"],
+      title: NPI_ID,
+    },
+    {
+      case: "the name and an id of another form as sent",
+      hl7B2b: {
+        organization_id: "urn:example:org#a",
+        organization_name: "Test Clinic",
+      },
+      shown: ["Test Clinic", "urn:example:org#a"],
+      title: "urn:example:org#a",
+    },
+  ])("shows $case, with the full id in the title", async (row) => {
+    status = { ...b2bStatus, hl7B2b: row.hl7B2b };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(status))),
+    );
+    renderWithQueries(<SignedInUser />);
+
+    const label = await screen.findByTitle(row.title);
+    expect([...label.children].map((part) => part.textContent)).toEqual(
+      row.shown,
+    );
+  });
+
+  it("says that no object was sent for a B2B token with no hl7B2b", async () => {
+    status = b2bStatus;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(status))),
+    );
+    renderWithQueries(<SignedInUser />);
+
+    expect(
+      await screen.findByText("No hl7-b2b object sent"),
+    ).toBeInTheDocument();
+  });
+
+  it("says that no organization_id was sent when the object lacks it", async () => {
+    status = { ...b2bStatus, hl7B2b: { version: "1" } };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(status))),
+    );
+    renderWithQueries(<SignedInUser />);
+
+    expect(
+      await screen.findByText("No organization_id sent"),
+    ).toBeInTheDocument();
+  });
+
+  it("signs out of a B2B token with a full page load", async () => {
+    status = b2bStatus;
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    const fetchMock = vi.fn(async (url: string) =>
+      url === "/auth/logout"
+        ? new Response(null, { status: 204 })
+        : new Response(JSON.stringify(status)),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    renderWithQueries(<SignedInUser />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/"));
+    expect(navigate).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.some(([url]) => url === "/auth/logout")).toBe(
+      true,
+    );
+  });
+
+  it("reads the status again at the end of a B2B token", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      status = {
+        ...b2bStatus,
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      };
+      const fetchMock = vi.fn(async () => new Response(JSON.stringify(status)));
+      vi.stubGlobal("fetch", fetchMock);
+      renderWithQueries(<SignedInUser />);
+      await screen.findByText("Provider Access");
+      const reads = () => fetchMock.mock.calls.length;
+      const before = reads();
+
+      status = { ...offered, signedIn: false };
+      await vi.advanceTimersByTimeAsync(61_000);
+
+      await waitFor(() => expect(reads()).toBeGreaterThan(before));
+      await waitFor(() =>
+        expect(screen.queryByText("Provider Access")).toBeNull(),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows who is signed in and Sign out", async () => {
     const fhirUser = `${window.location.origin}/fhir/Patient/1002`;
     status = { ...offered, signedIn: true, fhirUser };

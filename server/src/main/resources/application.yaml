@@ -534,11 +534,10 @@ app:
   proxy:
     enabled: true
     passthrough: true
-  ssl-verify: false
+  ssl-verify: true
   auth:
     enabled: true
-    # issuer: https://udap-security.fast.hl7.org
-    issuer: https://localhost:5001
+    issuer: https://udap-security.fast.hl7.org
     public-endpoints: []
     bypass-header: X-Bypass-Auth
     static-token: bypass-auth
@@ -588,5 +587,11 @@ app:
       contact: mailto:admin@localhost
       logo-uri: https://build.fhir.org/icon-fhir-16.png
       # scope: openid fhirUser launch/patient patient/*.cruds user/*.cruds
+      # b2b-scope: system/*.rs
     people:
+      enabled: true
+    token-view:
+      enabled: true
+  provider-match:
+    reasons:
       enabled: true

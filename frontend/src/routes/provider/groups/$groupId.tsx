@@ -15,6 +15,7 @@ import { StepBar } from "@/components/step-bar";
 import { ValueLines } from "@/components/value-lines";
 import { type FhirError, fhirFetch } from "@/hooks/use-fhir-api";
 import { useFhirServer } from "@/hooks/use-fhir-server";
+import { useMatchRequester } from "@/hooks/use-match-requester";
 import { listJobs, newestFirst, saveJob, startAsyncJob } from "@/lib/async-job";
 import {
   emptyExportBody,
@@ -47,12 +48,18 @@ export const Route = createFileRoute("/provider/groups/$groupId")({
 function GroupPage() {
   const { groupId } = useParams({ from: "/provider/groups/$groupId" });
   const { serverUrl } = useFhirServer();
-  // The request body and the jobs belong to one server and one Group
+  // The job list must not be read before the requester is settled
+  const requester = useMatchRequester(serverUrl);
+  if (requester.keyLoading) {
+    return <p className="p-6 text-xs text-muted-foreground">Loading...</p>;
+  }
+  // The request body belongs to one server and one Group, and the jobs also to one requester
   return (
     <GroupContent
       key={`${serverUrl}/${groupId}`}
       groupId={groupId}
       serverUrl={serverUrl}
+      requester={requester.key}
     />
   );
 }
@@ -60,16 +67,18 @@ function GroupPage() {
 function GroupContent({
   groupId,
   serverUrl,
+  requester,
 }: {
   groupId: string;
   serverUrl: string;
+  requester: string;
 }) {
   const { step = "group", job: jobId } = Route.useSearch();
   const navigate = useNavigate();
   const [body, setBody] = useState(emptyExportBody);
   const [, refreshJobs] = useReducer((count: number) => count + 1, 0);
   const exportUrl = `${serverUrl}/Group/${encodeURIComponent(groupId)}/$davinci-data-export`;
-  const jobs = newestFirst(listJobs(serverUrl)).filter(
+  const jobs = newestFirst(listJobs(serverUrl, requester)).filter(
     (job) => job.kind === "davinci-data-export" && job.requestUrl === exportUrl,
   );
   const goTo = (next: Step, job?: string) =>
@@ -82,7 +91,10 @@ function GroupContent({
       startAsyncJob(exportUrl, request, "davinci-data-export"),
     meta: { handledErrors: "all" },
     onSuccess: (job, request) => {
-      saveJob(serverUrl, { ...job, summary: exportSummary(request) });
+      saveJob(serverUrl, requester, {
+        ...job,
+        summary: exportSummary(request),
+      });
       refreshJobs();
       goTo("results", job.id);
     },
