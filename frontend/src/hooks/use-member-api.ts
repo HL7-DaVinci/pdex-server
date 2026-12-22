@@ -46,7 +46,7 @@ function resourcesOf<T extends FhirResource>(
     );
 }
 
-async function searchAll<T extends FhirResource>(
+export async function searchAll<T extends FhirResource>(
   url: string,
   resourceType: T["resourceType"],
   init?: RequestInit,

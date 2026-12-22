@@ -5,15 +5,15 @@ import { ClinicalTable } from "@/components/clinical-table";
 import { PatientSearch } from "@/components/patient-search";
 import { QueryError } from "@/components/query-error";
 import {
+  OpenB2bStart,
   OpenPatientPicker,
-  OpenProviderStart,
   ScenarioChooser,
 } from "@/components/scenario-chooser";
 import { useSignInRequired } from "@/components/sign-in-gate";
 import { useSignInStatus } from "@/components/sign-in-section";
 import { TablePagination } from "@/components/table-pagination";
 import { useFhirServer } from "@/hooks/use-fhir-server";
-import { useMemberId, useProviderScenario } from "@/hooks/use-member";
+import { useB2bScenario, useMemberId } from "@/hooks/use-member";
 import { usePagedSearch } from "@/hooks/use-paged-search";
 import {
   calculateAge,
@@ -29,7 +29,8 @@ export const Route = createFileRoute("/")({
 function StartPage() {
   const { serverUrl } = useFhirServer();
   const { memberId, isLoading } = useMemberId();
-  const { provider } = useProviderScenario();
+  const { active: provider } = useB2bScenario("provider");
+  const { active: payer } = useB2bScenario("payer");
   const { query: statusQuery } = useSignInStatus(serverUrl);
   // After a sign-out, the router shows this route before the gate shows the
   // sign-in page, and the list must not send a request with no token
@@ -38,6 +39,7 @@ function StartPage() {
   if (isLoading || signInRequired !== false) return null;
   if (memberId) return <Navigate to="/patient" replace />;
   if (provider) return <Navigate to="/provider" replace />;
+  if (payer) return <Navigate to="/payer" replace />;
 
   if (statusQuery.data?.signedIn) {
     // A page link belongs to one server, so the key starts the list at page 1
@@ -51,7 +53,10 @@ function StartPage() {
       <p className="text-sm text-muted-foreground">
         This FHIR server did not answer 401, so the app starts no sign-in.
       </p>
-      <ScenarioChooser provider={<OpenProviderStart />}>
+      <ScenarioChooser
+        provider={<OpenB2bStart scenario="provider" />}
+        payer={<OpenB2bStart scenario="payer" />}
+      >
         <OpenPatientPicker key={serverUrl} />
       </ScenarioChooser>
     </div>

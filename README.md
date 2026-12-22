@@ -126,7 +126,7 @@ These features also need `app.auth.enabled: true`:
 | `token-view.enabled` | Turns on `GET /auth/token`, which gives the access token that the session holds for the selected FHIR server, so that a tester can read it in the frontend. Default `true`. While it is on, each script of the page can request the token, so set it to `false` where the token must stay on the server. |
 | `udap.client-name`, `udap.contact`, `udap.logo-uri` | Values that the app sends when it registers as a UDAP client. |
 | `udap.scope` | The scope of the UDAP client registration. With no value, the app uses the scopes that the FHIR server publishes. |
-| `udap.b2b-scope` | The scope of the UDAP B2B client registration, for the Provider Access token. With no value, the app uses the `system/` scopes that the FHIR server publishes, or the scope of the token request when there are none. |
+| `udap.b2b-scope` | The scope of the UDAP B2B client registration, for the provider and payer tokens. With no value, the app uses the `system/` scopes that the FHIR server publishes, or the scope of the token request when there are none. |
 
 ### Provider match (`app.provider-match`)
 

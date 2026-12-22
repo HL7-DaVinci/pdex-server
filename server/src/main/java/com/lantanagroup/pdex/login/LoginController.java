@@ -198,6 +198,7 @@ public class LoginController {
 			if (set.hl7B2b() != null) {
 				out.put("hl7B2b", set.hl7B2b());
 			}
+			putIfKnown(out, "scenario", set.scenario());
 			out.put("scope", set.scope());
 			putIfKnown(out, "patient", set.patient());
 			putIfKnown(out, "fhirUser", set.fhirUser());
@@ -420,7 +421,8 @@ public class LoginController {
 	 * Requests a UDAP B2B token with the client_credentials grant and keeps it as the token set of the server, in
 	 * place of any token set of that server. Registers the B2B client before each request. The body has server,
 	 * scope, tokenEndpoint and registrationEndpoint, and can have hl7B2b, a JSON object that goes into the client
-	 * assertion as sent.
+	 * assertion as sent, and scenario, provider or payer. An absent scenario is provider. The scenario goes only into
+	 * the session and the status, so that each tab shows the pages of one scenario.
 	 *
 	 * @return 200 with the granted scope and, when the answer has expires_in, expiresAt
 	 */
@@ -443,6 +445,10 @@ public class LoginController {
 			return refuse(400, "hl7B2b must be a JSON object");
 		}
 		Map<String, Object> hl7B2b = (Map<String, Object>) object;
+		Object scenario = Objects.requireNonNullElse(body.get("scenario"), "provider");
+		if (!scenario.equals("provider") && !scenario.equals("payer")) {
+			return refuse(400, "The scenario must be provider or payer");
+		}
 		Target target;
 		try {
 			target = clients.target(member(body, "server"), origin(request), request.getLocalPort());
@@ -507,7 +513,7 @@ public class LoginController {
 		HttpSession session = request.getSession(true);
 		request.changeSessionId();
 		LoginSession.of(session).put(new TokenSet(target.kind(), target.fhirBaseWithoutSlash(), token.getValue(),
-				expiresAt, granted, null, null, false, GrantType.CLIENT_CREDENTIALS, hl7B2b));
+				expiresAt, granted, null, null, false, GrantType.CLIENT_CREDENTIALS, hl7B2b, scenario.toString()));
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("scope", granted);
 		putIfKnown(out, "expiresAt", expiresAt);
@@ -623,7 +629,7 @@ public class LoginController {
 		request.changeSessionId();
 		login.put(new TokenSet(pending.target().kind(), pending.target().fhirBaseWithoutSlash(), token.getValue(),
 				expiresAt, scope, patient == null ? null : patient.toString(), fhirUser.orElse(null), patientMissing,
-				GrantType.AUTHORIZATION_CODE, null));
+				GrantType.AUTHORIZATION_CODE, null, null));
 		return null;
 	}
 

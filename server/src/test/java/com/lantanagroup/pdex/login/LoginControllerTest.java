@@ -310,6 +310,49 @@ class LoginControllerTest {
 	}
 
 	@Test
+	void statusGivesTheScenarioOfAB2bToken() throws Exception {
+		when(clients.send(any(), any())).thenReturn(json(200, "{\"access_token\":\"at-1\",\"token_type\":\"Bearer\"}"));
+		assertHome(callback(start(ClientAuth.NONE), "code-1", null));
+		assertFalse(status().containsKey("scenario"));
+
+		mockB2bOffer();
+		for (Object scenario : new Object[] {"payer", "provider", null}) {
+			Map<String, Object> body = b2bBody("system/*.rs", null);
+			body.put("scenario", scenario);
+			assertEquals(200, controller.b2bToken(fromApp(), body).getStatusCode().value());
+			assertEquals(scenario == null ? "provider" : scenario, status().get("scenario"));
+		}
+		assertEquals(200, controller.b2bToken(fromApp(), b2bBody("system/*.rs", null)).getStatusCode().value());
+		assertEquals("provider", status().get("scenario"));
+	}
+
+	@Test
+	void anUnknownScenarioSendsNoRequestAndKeepsTheTokenOfTheTarget() throws Exception {
+		mockB2bOffer();
+		when(clients.send(any(), any())).thenReturn(json(200, "{\"access_token\":\"at-1\",\"token_type\":\"Bearer\"}"));
+		assertHome(callback(start(ClientAuth.NONE), "code-1", null));
+		String sessionId = session.getId();
+		for (Object scenario : new Object[] {"other", "", "Payer", 1, true, List.of("payer"), Map.of("payer", "payer")}) {
+			Map<String, Object> body = b2bBody("system/*.rs", null);
+			body.put("scenario", scenario);
+			assertRefused(400, "scenario", controller.b2bToken(fromApp(), body));
+		}
+		verify(udap, never()).b2bOffer(any());
+		verify(udap, never()).registerB2b(any(), any(), any());
+		verify(clients, times(1)).send(any(), any());
+		assertEquals(sessionId, session.getId());
+		assertEquals("at-1", LoginSession.of(session).forTarget(TARGET).orElseThrow().accessToken());
+		assertEquals("authorization_code", status().get("grant"));
+
+		MockHttpServletRequest noSession = new MockHttpServletRequest();
+		noSession.addHeader(LoginFilter.APP_HEADER, "1");
+		Map<String, Object> body = b2bBody("system/*.rs", null);
+		body.put("scenario", "other");
+		assertRefused(400, "scenario", controller.b2bToken(noSession, body));
+		assertNull(noSession.getSession(false));
+	}
+
+	@Test
 	void refusedB2bTokenKeepsThePatientTokenOfTheTarget() throws Exception {
 		when(clients.send(any(), any())).thenReturn(json(200, "{\"access_token\":\"at-1\",\"token_type\":\"Bearer\"}"));
 		assertHome(callback(start(ClientAuth.NONE), "code-1", null));
@@ -330,7 +373,7 @@ class LoginControllerTest {
 		assertFalse(status().toString().contains("at-1"));
 
 		LoginSession.of(session).put(new TokenSet(Kind.OWN, TARGET.fhirBaseWithoutSlash(), "at-b2b", null, "system/*.rs",
-				null, null, false, GrantType.CLIENT_CREDENTIALS, Map.of("version", "1")));
+				null, null, false, GrantType.CLIENT_CREDENTIALS, Map.of("version", "1"), "provider"));
 		assertToken("at-b2b", controller.token(fromApp(), OWN));
 		assertFalse(status().toString().contains("at-b2b"));
 	}
@@ -340,7 +383,7 @@ class LoginControllerTest {
 		assertRefused(404, LoginController.NOT_ENABLED,
 				new LoginController(clients, mock(IdTokenCheck.class), udap, false, true).token(fromApp(), OWN));
 		LoginSession.of(session).put(new TokenSet(Kind.OWN, TARGET.fhirBaseWithoutSlash(), "at-1", null, "patient/*.rs",
-				null, null, false, GrantType.AUTHORIZATION_CODE, null));
+				null, null, false, GrantType.AUTHORIZATION_CODE, null, null));
 		MockHttpServletRequest noProof = new MockHttpServletRequest();
 		noProof.setSession(session);
 		assertRefused(403, LoginController.NO_PROOF, controller.token(noProof, OWN));
@@ -366,7 +409,7 @@ class LoginControllerTest {
 		// The own server is matched by kind only, so the base check needs a typed server.
 		URI typedBase = URI.create("https://a.example/fhir");
 		LoginSession.of(session).put(new TokenSet(Kind.TYPED, typedBase, "at-typed", null, "patient/*.rs",
-				null, null, false, GrantType.AUTHORIZATION_CODE, null));
+				null, null, false, GrantType.AUTHORIZATION_CODE, null, null));
 		when(clients.target(eq("typed"), any(), anyInt())).thenReturn(new Target(Kind.TYPED, typedBase, typedBase));
 		assertToken("at-typed", controller.token(fromApp(), "typed"));
 		when(clients.target(eq("same-kind"), any(), anyInt()))
@@ -378,7 +421,7 @@ class LoginControllerTest {
 		LoginSession.of(session).remove(Kind.OWN, TARGET.fhirBaseWithoutSlash());
 		assertRefused(404, "no token", controller.token(fromApp(), OWN));
 		LoginSession.of(session).put(new TokenSet(Kind.OWN, TARGET.fhirBaseWithoutSlash(), "at-old",
-				Instant.now().minusSeconds(1), "patient/*.rs", null, null, false, GrantType.AUTHORIZATION_CODE, null));
+				Instant.now().minusSeconds(1), "patient/*.rs", null, null, false, GrantType.AUTHORIZATION_CODE, null, null));
 		assertRefused(404, "no token", controller.token(fromApp(), OWN));
 
 		when(clients.target(eq("x"), any(), anyInt())).thenThrow(new LoginClients.RefusedServerException());

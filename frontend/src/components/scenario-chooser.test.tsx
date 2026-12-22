@@ -9,14 +9,21 @@ import {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SIGN_IN_SCOPE, setStoredSignInFields } from "@/lib/sign-in";
 import {
+  OpenB2bStart,
   OpenPatientPicker,
-  OpenProviderStart,
   ScenarioChooser,
 } from "./scenario-chooser";
 import { SignInGate } from "./sign-in-gate";
 
 const navigate = vi.hoisted(() => vi.fn());
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
+vi.mock("@tanstack/react-router", () => ({
+  useNavigate: () => navigate,
+  useLocation: ({
+    select,
+  }: {
+    select: (location: { href: string }) => string;
+  }) => select({ href: "/" }),
+}));
 
 // The server list of the app is read when fhir-config loads, so proxy mode
 // must be on before the imports run
@@ -189,13 +196,14 @@ describe("ScenarioChooser", () => {
     ]);
   });
 
-  it("names the three scenarios and gives controls only to Patient Access", async () => {
+  it("names the scenarios and gives controls only to Patient Access", async () => {
     status = savedUdap;
     renderGate();
     await screen.findByRole("combobox", { name: "Patient" });
     for (const name of [
       "Patient Access",
       "Provider Access",
+      "Treatment Relationships",
       "Payer-to-Payer",
     ]) {
       expect(screen.getByRole("heading", { name })).toBeInTheDocument();
@@ -250,7 +258,11 @@ describe("ScenarioChooser", () => {
       "The app could not read the people of this server.",
     );
     expect(patientAccess).toHaveTextContent(endpoints.authorizationEndpoint);
-    for (const name of ["Provider Access", "Payer-to-Payer"]) {
+    for (const name of [
+      "Provider Access",
+      "Treatment Relationships",
+      "Payer-to-Payer",
+    ]) {
       expect(screen.getByRole("heading", { name })).toBeInTheDocument();
     }
     expect(screen.queryByRole("combobox")).toBeNull();
@@ -268,9 +280,12 @@ describe("ScenarioChooser", () => {
     expect(screen.queryByRole("combobox")).toBeNull();
   });
 
-  it("shows a plain child and the three scenarios with no patient select", () => {
+  it("shows a plain child and the scenarios with no patient select", () => {
     render(
-      <ScenarioChooser provider={<p>Provider content</p>}>
+      <ScenarioChooser
+        provider={<p>Provider content</p>}
+        payer={<p>Payer content</p>}
+      >
         <p>Plain sign-in</p>
       </ScenarioChooser>,
     );
@@ -278,6 +293,7 @@ describe("ScenarioChooser", () => {
     for (const name of [
       "Patient Access",
       "Provider Access",
+      "Treatment Relationships",
       "Payer-to-Payer",
     ]) {
       expect(screen.getByRole("heading", { name })).toBeInTheDocument();
@@ -340,7 +356,10 @@ describe("ScenarioChooser", () => {
 
   it("starts the Provider Access scenario on an open server", () => {
     render(
-      <ScenarioChooser provider={<OpenProviderStart />}>
+      <ScenarioChooser
+        provider={<OpenB2bStart scenario="provider" />}
+        payer={<OpenB2bStart scenario="payer" />}
+      >
         <p>Patient picker</p>
       </ScenarioChooser>,
     );
@@ -357,5 +376,31 @@ describe("ScenarioChooser", () => {
       [`${window.location.origin}/fhir`]: { scenario: "provider" },
     });
     expect(navigate).toHaveBeenCalledWith({ to: "/provider" });
+  });
+
+  it("starts the payer scenario on an open server", () => {
+    render(
+      <ScenarioChooser
+        provider={<p>Provider content</p>}
+        payer={<OpenB2bStart scenario="payer" />}
+      >
+        <p>Patient picker</p>
+      </ScenarioChooser>,
+    );
+    const card = screen
+      .getByRole("heading", { name: "Treatment Relationships" })
+      .closest('[data-slot="card"]') as HTMLElement;
+    expect(card).toHaveTextContent(
+      "A payer maintains the list of providers that treat each member.",
+    );
+
+    fireEvent.click(within(card).getByRole("button", { name: "Start" }));
+
+    expect(
+      JSON.parse(sessionStorage.getItem("fhir-open-scenario") ?? ""),
+    ).toEqual({
+      [`${window.location.origin}/fhir`]: { scenario: "payer" },
+    });
+    expect(navigate).toHaveBeenCalledWith({ to: "/payer" });
   });
 });

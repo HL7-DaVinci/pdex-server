@@ -1,7 +1,7 @@
 import type { FhirError } from "@/hooks/use-fhir-api";
 import {
   type B2bObject,
-  DEFAULT_B2B_SCOPE,
+  DEFAULT_B2B_SCOPES,
   isB2bObject,
 } from "@/lib/b2b-token";
 import { APP_REQUEST_HEADER, readStoredRecord } from "@/lib/fhir-config";
@@ -35,6 +35,9 @@ export interface UdapB2bStatus {
   clientUri?: string;
 }
 
+/** Who a B2B token is for. */
+export type B2bScenario = "provider" | "payer";
+
 /** The answer of `GET /auth/status`. It never holds a token, a code, or a secret. */
 export interface SignInStatus {
   offered: boolean;
@@ -63,6 +66,8 @@ export interface SignInStatus {
   udapB2b?: UdapB2bStatus;
   /** How the token was obtained. Present while signed in. */
   grant?: "authorization_code" | "client_credentials";
+  /** Present for a B2B token. An older server gives none, which counts as `provider`. */
+  scenario?: B2bScenario;
   /** The `hl7-b2b` object as sent. Present for a B2B token requested with an object. */
   hl7B2b?: unknown;
   /** The client values that the session holds for this server. It never has the secret. */
@@ -124,6 +129,7 @@ export interface SignInRequest {
 /** The body of `POST /auth/b2b`. */
 export interface B2bTokenRequest {
   server: string;
+  scenario: B2bScenario;
   scope: string;
   /** The endpoints of the status that the app shows. The server refuses the request with 409 when they differ. */
   tokenEndpoint: string;
@@ -155,6 +161,8 @@ export interface People {
   patients: Person[];
   /** Absent when the server does not give it. */
   organizations?: Person[];
+  /** Absent when the server does not give it. */
+  payers?: Person[];
 }
 
 interface StoredSignInFields {
@@ -288,9 +296,12 @@ export function setStoredSignInFields(
   localStorage.setItem(SIGN_IN_STORAGE_KEY, JSON.stringify(record));
 }
 
-const B2B_STORAGE_KEY = "fhir-b2b-token";
+const B2B_STORAGE_KEYS: Record<B2bScenario, string> = {
+  provider: "fhir-b2b-token",
+  payer: "fhir-b2b-token-payer",
+};
 
-/** The values of the Provider Access card. They hold no secret. */
+/** The values of a B2B token card. They hold no secret. */
 export interface StoredB2bFields {
   scope: string;
   /** False sends no `hl7-b2b` object. */
@@ -299,8 +310,11 @@ export interface StoredB2bFields {
   hl7B2b: B2bObject | undefined;
 }
 
-export function getStoredB2bFields(server: string): StoredB2bFields {
-  const entry = readStoredRecord(B2B_STORAGE_KEY)[server] as
+export function getStoredB2bFields(
+  server: string,
+  scenario: B2bScenario,
+): StoredB2bFields {
+  const entry = readStoredRecord(B2B_STORAGE_KEYS[scenario])[server] as
     | { scope?: unknown; sendObject?: unknown; hl7B2b?: unknown }
     | null
     | undefined;
@@ -308,7 +322,7 @@ export function getStoredB2bFields(server: string): StoredB2bFields {
     scope:
       typeof entry?.scope === "string" && entry.scope
         ? entry.scope
-        : DEFAULT_B2B_SCOPE,
+        : DEFAULT_B2B_SCOPES[scenario],
     sendObject: entry?.sendObject !== false,
     // An object with no organization_id does not count, so the form starts from the defaults
     hl7B2b:
@@ -322,9 +336,10 @@ export function getStoredB2bFields(server: string): StoredB2bFields {
 
 export function setStoredB2bFields(
   server: string,
+  scenario: B2bScenario,
   fields: StoredB2bFields,
 ): void {
-  const record = readStoredRecord(B2B_STORAGE_KEY);
+  const record = readStoredRecord(B2B_STORAGE_KEYS[scenario]);
   record[server] = fields;
-  localStorage.setItem(B2B_STORAGE_KEY, JSON.stringify(record));
+  localStorage.setItem(B2B_STORAGE_KEYS[scenario], JSON.stringify(record));
 }

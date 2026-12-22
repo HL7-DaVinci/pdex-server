@@ -23,6 +23,7 @@ import org.apache.http.entity.StringEntity;
 import org.apache.http.impl.client.CloseableHttpClient;
 import org.apache.http.impl.client.HttpClients;
 import org.apache.http.util.EntityUtils;
+import org.hl7.fhir.instance.model.api.IIdType;
 import org.hl7.fhir.r4.model.Bundle;
 import org.hl7.fhir.r4.model.Consent;
 import org.hl7.fhir.r4.model.Consent.ConsentProvisionType;
@@ -32,6 +33,7 @@ import org.hl7.fhir.r4.model.Identifier;
 import org.hl7.fhir.r4.model.Patient;
 import org.hl7.fhir.r4.model.Reference;
 import org.hl7.fhir.r4.model.OperationOutcome;
+import org.hl7.fhir.r4.model.Organization;
 import org.hl7.fhir.r4.model.Parameters;
 import org.hl7.fhir.r4.model.Parameters.ParametersParameterComponent;
 import org.junit.jupiter.api.BeforeEach;
@@ -46,6 +48,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import ca.uhn.fhir.batch2.api.IJobMaintenanceService;
 import ca.uhn.fhir.context.FhirContext;
 import ca.uhn.fhir.jpa.starter.Application;
+import ca.uhn.fhir.rest.api.CacheControlDirective;
 import ca.uhn.fhir.rest.client.api.IGenericClient;
 import ca.uhn.fhir.rest.client.api.ServerValidationModeEnum;
 
@@ -66,8 +69,8 @@ class ProviderMemberMatchIT {
   private static final String PURPOSE_CS = "http://hl7.org/fhir/us/davinci-pdex/CodeSystem/pdex-consent-api-purpose";
   private static final String NO_MATCH_PROFILE = "http://hl7.org/fhir/us/davinci-pdex/StructureDefinition/pdex-provider-member-no-match";
   private static final String MULTI_MATCH_PARAMETERS_PROFILE = "http://hl7.org/fhir/us/davinci-pdex/StructureDefinition/provider-parameters-multi-member-match-bundle-out";
-  private static final String PAYER_B_NPI = "1999900024";
-  private static final String PAYER_C_NPI = "1999900032";
+  private static final String PAYER_B_NPI = "1999900065";
+  private static final String PAYER_C_NPI = "1999900073";
 
   @LocalServerPort
   private int port;
@@ -879,14 +882,25 @@ class ProviderMemberMatchIT {
 
   @Test
   void sharedNpiResolvesToThePayerOrganization() throws Exception {
-    Parameters request = singleMember();
-    setPayor(request, 0, new Reference().setIdentifier(new Identifier().setSystem(NPI_SYSTEM).setValue(PAYER_B_NPI)));
-    List<Group> groups = groupsOf(runJob(request));
-    for (Group group : groups) {
-      assertEquals("Organization/payer-b", group.getManagingEntity().getReference());
+    Organization provider = new Organization().setName("Provider with the NPI of payer-b");
+    provider.addType().addCoding().setSystem("http://terminology.hl7.org/CodeSystem/organization-type").setCode("prov");
+    provider.addIdentifier().setSystem(NPI_SYSTEM).setValue(PAYER_B_NPI);
+    IIdType providerId = client.create().resource(provider).execute().getId().toUnqualifiedVersionless();
+    try {
+      assertEquals(2, client.search().forResource(Organization.class)
+          .where(Organization.IDENTIFIER.exactly().systemAndIdentifier(NPI_SYSTEM, PAYER_B_NPI))
+          .cacheControl(CacheControlDirective.noCache()).returnBundle(Bundle.class).execute().getEntry().size());
+      Parameters request = singleMember();
+      setPayor(request, 0, new Reference().setIdentifier(new Identifier().setSystem(NPI_SYSTEM).setValue(PAYER_B_NPI)));
+      List<Group> groups = groupsOf(runJob(request));
+      for (Group group : groups) {
+        assertEquals("Organization/payer-b", group.getManagingEntity().getReference());
+      }
+      assertTrue(groupWithProfile(groups, PROVIDER_MATCH_PROFILE).getMember().isEmpty());
+      assertEquals(1, groupWithProfile(groups, NO_MATCH_PROFILE).getMember().size());
+    } finally {
+      client.delete().resourceById(providerId).execute();
     }
-    assertTrue(groupWithProfile(groups, PROVIDER_MATCH_PROFILE).getMember().isEmpty());
-    assertEquals(1, groupWithProfile(groups, NO_MATCH_PROFILE).getMember().size());
   }
 
   @Test

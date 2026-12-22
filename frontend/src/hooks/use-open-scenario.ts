@@ -1,10 +1,11 @@
 import { useCallback, useSyncExternalStore } from "react";
+import type { B2bScenario } from "@/lib/sign-in";
 import { useFhirServer } from "./use-fhir-server";
 
 /** The scenario that the tester chose on a target that needs no sign-in. */
 export type OpenScenario =
   | { scenario: "patient"; memberId: string }
-  | { scenario: "provider" };
+  | { scenario: B2bScenario };
 
 const STORAGE_KEY = "fhir-open-scenario";
 
@@ -67,7 +68,7 @@ function isOpenScenario(value: unknown): value is OpenScenario {
   const entry = value as { scenario?: unknown; memberId?: unknown } | null;
   return entry?.scenario === "patient"
     ? typeof entry.memberId === "string"
-    : entry?.scenario === "provider";
+    : entry?.scenario === "provider" || entry?.scenario === "payer";
 }
 
 /** True when this tab has stored scenarios, also an empty set. Blocked storage counts as true. */

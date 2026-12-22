@@ -751,7 +751,10 @@ describe("MemberBlockEditor warnings", () => {
     renderEditor();
 
     const warning = screen.getByText(
-      sentence("Patient.birthDate", "HRex Patient Demographics requires it."),
+      sentence(
+        "Patient.birthDate",
+        "The HRex Patient Demographics profile requires it.",
+      ),
     );
     const input = screen.getByLabelText("Birth date");
     expect(input.getAttribute("aria-describedby")).toContain(warning.id);

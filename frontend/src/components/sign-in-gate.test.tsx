@@ -4,11 +4,13 @@ import {
   useQuery,
 } from "@tanstack/react-query";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,7 +26,35 @@ vi.mock("@/components/code-view", () => ({
 }));
 
 const navigate = vi.hoisted(() => vi.fn());
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
+const router = vi.hoisted(() => {
+  let href = "/";
+  const listeners = new Set<() => void>();
+  return {
+    get: () => href,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    set: (next: string) => {
+      href = next;
+      for (const listener of listeners) listener();
+    },
+  };
+});
+vi.mock("@tanstack/react-router", async () => {
+  const { useSyncExternalStore } = await import("react");
+  return {
+    useNavigate: () => navigate,
+    useLocation: ({
+      select,
+    }: {
+      select: (location: { href: string }) => string;
+    }) =>
+      useSyncExternalStore(router.subscribe, () =>
+        select({ href: router.get() }),
+      ),
+  };
+});
 
 // The server list of the app is read when fhir-config loads, so proxy mode
 // must be on before the imports run
@@ -44,6 +74,7 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   navigate.mockClear();
+  router.set("/");
 });
 
 function selectOtherServer() {
@@ -372,6 +403,36 @@ describe("SignInGate", () => {
     expect(screen.getByText("The sign-in failed")).toBeInTheDocument();
   });
 
+  it("shows the sign-in page when a save answers 401", async () => {
+    status = offered;
+    let countCalls = 0;
+    countAnswer = () =>
+      countCalls++ === 0
+        ? new Response(JSON.stringify({ resourceType: "Bundle", total: 0 }))
+        : new Response(null, { status: 401 });
+    selectOtherServer();
+    const queryClient = renderWithQueries(
+      <SignInGate onOpenSettings={vi.fn()}>
+        <p>{content}</p>
+      </SignInGate>,
+    );
+    await screen.findByText(content);
+
+    await expect(
+      queryClient
+        .getMutationCache()
+        .build(queryClient, {
+          mutationFn: () =>
+            fhirFetch(`${otherServer}/Group/1`, { method: "PUT" }),
+        })
+        .execute(undefined),
+    ).rejects.toMatchObject({ status: 401 });
+
+    expect(
+      await screen.findByRole("button", { name: "Open settings" }),
+    ).toBeInTheDocument();
+  });
+
   it("shows the page when the count request of another server answers 401", async () => {
     status = offered;
     selectOtherServer();
@@ -384,7 +445,7 @@ describe("SignInGate", () => {
     expect(countRequests()).toHaveLength(1);
   });
 
-  it("names the three scenarios and shows no patient select on another server", async () => {
+  it("names the scenarios and shows no patient select on another server", async () => {
     status = offered;
     selectOtherServer();
     renderGate();
@@ -395,13 +456,14 @@ describe("SignInGate", () => {
     for (const name of [
       "Patient Access",
       "Provider Access",
+      "Treatment Relationships",
       "Payer-to-Payer",
     ]) {
       expect(screen.getByRole("heading", { name })).toBeInTheDocument();
     }
     expect(
-      screen.getByText("The app found no B2B token for this server."),
-    ).toBeInTheDocument();
+      screen.getAllByText("The app found no B2B token for this server."),
+    ).toHaveLength(2);
     expect(screen.queryByText("X-Bypass-Auth")).toBeNull();
     expect(screen.getAllByText("Not built.")).toHaveLength(1);
     expect(screen.queryByRole("combobox")).toBeNull();
@@ -441,7 +503,89 @@ describe("SignInGate", () => {
   });
 });
 
-describe("SignInGate, Provider Access card", () => {
+describe("SignInGate, URL of the sign-in page", () => {
+  const home = { to: "/", replace: true };
+  const signInHeading = () => screen.findByRole("heading", { name: "Sign in" });
+  const emptyBundle = () =>
+    new Response(JSON.stringify({ resourceType: "Bundle", total: 0 }));
+
+  beforeEach(() => {
+    status = offered;
+    countAnswer = () => new Response(null, { status: 401 });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        url.startsWith("/auth/status")
+          ? new Response(JSON.stringify(status))
+          : countAnswer(),
+      ),
+    );
+  });
+
+  it("goes to / when the first answer is 401, and not while it is pending", async () => {
+    let answer = (_response: Response) => {};
+    countAnswer = () =>
+      new Promise<Response>((resolve) => {
+        answer = resolve;
+      });
+    router.set("/payer");
+    renderGate();
+
+    await waitFor(() => expect(countRequests()).toHaveLength(1));
+    expect(navigate).not.toHaveBeenCalled();
+    answer(new Response(null, { status: 401 }));
+
+    await signInHeading();
+    expect(navigate).toHaveBeenCalledWith(home);
+  });
+
+  it("shows the sign-in page on / with no navigation", async () => {
+    renderGate();
+
+    await signInHeading();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a signed-in session", { ...offered, signedIn: true }],
+    ["a server that needs no sign-in", offered],
+  ])("keeps another path for %s", async (_name, answered) => {
+    status = answered;
+    countAnswer = emptyBundle;
+    router.set("/payer?list=x");
+    renderGate();
+
+    await screen.findByText(content);
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it.each(["/payer", "/?step=results&job=1"])(
+    "goes to / again when the URL changes to %s under the sign-in page",
+    async (href) => {
+      renderGate();
+      await signInHeading();
+
+      act(() => router.set(href));
+
+      expect(navigate).toHaveBeenCalledExactlyOnceWith(home);
+    },
+  );
+});
+
+/** The queries of one scenario card. Both B2B cards have the same controls. */
+function scenarioCard(name: string) {
+  return within(
+    screen
+      .getByRole("heading", { name })
+      .closest('[data-slot="card"]') as HTMLElement,
+  );
+}
+const providerCard = () => scenarioCard("Provider Access");
+const payerCard = () => scenarioCard("Treatment Relationships");
+const requestButtons = () =>
+  screen.findAllByRole("button", { name: "Request token" });
+
+describe("SignInGate, B2B cards", () => {
   beforeEach(() => {
     vi.stubGlobal(
       "fetch",
@@ -465,8 +609,9 @@ describe("SignInGate, Provider Access card", () => {
     };
     renderGate();
 
+    expect(await requestButtons()).toHaveLength(2);
     expect(
-      await screen.findByRole("button", { name: "Request token" }),
+      providerCard().getByRole("button", { name: "Request token" }),
     ).toBeInTheDocument();
     expect(screen.queryByText("X-Bypass-Auth")).toBeNull();
   });
@@ -498,14 +643,14 @@ describe("SignInGate, Provider Access card", () => {
       window.APP_CONFIG = { ...config, login: { people: true } };
       stub();
       renderGate();
-      await screen.findByRole("button", { name: "Request token" });
+      await requestButtons();
       expect(peopleReads()).toHaveLength(1);
 
       cleanup();
       selectOtherServer();
       stub();
       renderGate();
-      await screen.findByRole("button", { name: "Request token" });
+      await requestButtons();
       expect(peopleReads()).toHaveLength(0);
     } finally {
       window.APP_CONFIG = config;
@@ -520,9 +665,10 @@ describe("SignInGate, Provider Access card", () => {
     renderGate();
 
     expect(
-      await screen.findByText("This app has no UDAP certificate"),
-    ).toBeInTheDocument();
-    expect(screen.getByText("X-Bypass-Auth")).toBeInTheDocument();
+      await screen.findAllByText("This app has no UDAP certificate"),
+    ).toHaveLength(2);
+    expect(providerCard().getByText("X-Bypass-Auth")).toBeInTheDocument();
+    expect(payerCard().queryByText("X-Bypass-Auth")).toBeNull();
     expect(screen.queryByRole("button", { name: "Request token" })).toBeNull();
   });
 
@@ -538,8 +684,8 @@ describe("SignInGate, Provider Access card", () => {
     renderGate();
 
     expect(
-      await screen.findByText("The server publishes no UDAP metadata"),
-    ).toBeInTheDocument();
+      await screen.findAllByText("The server publishes no UDAP metadata"),
+    ).toHaveLength(2);
     expect(screen.queryByText("X-Bypass-Auth")).toBeNull();
   });
 });
@@ -577,14 +723,17 @@ describe("SignInGate, end of a B2B token", () => {
         </>,
       );
       await screen.findByText(content);
+      act(() => router.set("/payer"));
+      expect(navigate).not.toHaveBeenCalled();
 
       status = { ...offered, signedIn: false, udapB2b };
       await vi.advanceTimersByTimeAsync(61_000);
 
       expect(
-        await screen.findByRole("button", { name: "Request token" }),
-      ).toBeInTheDocument();
+        await screen.findAllByRole("button", { name: "Request token" }),
+      ).toHaveLength(2);
       expect(screen.queryByText(content)).toBeNull();
+      expect(navigate).toHaveBeenCalledWith({ to: "/", replace: true });
     } finally {
       vi.useRealTimers();
     }
@@ -598,6 +747,20 @@ describe("SignedInUser", () => {
     grant: "client_credentials",
     scope: "system/*.rs",
   };
+
+  it("shows the Treatment Relationships badge for a payer token", async () => {
+    status = { ...b2bStatus, scenario: "payer" };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(status))),
+    );
+    renderWithQueries(<SignedInUser />);
+
+    expect(
+      await screen.findByText("Treatment Relationships"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Provider Access")).toBeNull();
+  });
 
   it("shows the Provider Access badge and the organization_id as sent for a B2B token", async () => {
     status = { ...b2bStatus, hl7B2b: { organization_id: "org-1" } };

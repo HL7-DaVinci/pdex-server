@@ -1,19 +1,23 @@
 package com.lantanagroup.pdex.people;
 
 import com.lantanagroup.pdex.login.LoginFilter;
+import com.lantanagroup.pdex.providermembermatch.ProviderMatchGroups;
 import ca.uhn.fhir.context.FhirContext;
 import ca.uhn.fhir.jpa.api.dao.DaoRegistry;
 import ca.uhn.fhir.jpa.searchparam.SearchParameterMap;
 import ca.uhn.fhir.rest.api.SortSpec;
 import ca.uhn.fhir.rest.api.server.SystemRequestDetails;
 import ca.uhn.fhir.rest.param.TokenParam;
+import ca.uhn.fhir.rest.param.UriParam;
 import ca.uhn.fhir.util.FhirTerser;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -34,7 +38,7 @@ import org.springframework.web.bind.annotation.RestController;
  * Lists the Practitioner and Patient resources of this server for the person picker of the sign-in page, and the
  * provider Organizations with an NPI for the default values of the Provider Access card. A Practitioner names the
  * listed Organization that an active PractitionerRole links it to, so that the default subject of the card belongs to
- * the default organization. The read
+ * the default organization. Also lists the payer Organizations with an NPI for the card of the payer. The read
  * runs in process with a SystemRequestDetails, so no token check applies to it. No exception leaves the method,
  * because the error dispatch of the container lets the frontend error view replace the response.
  */
@@ -72,7 +76,7 @@ public class PeopleController {
 			return refuse(403, "The request does not show that the app sent it");
 		}
 		try {
-			List<Person> organizations = organizations();
+			List<Person> organizations = organizations("prov");
 			Map<String, String> roles = roleOrganizations(organizations);
 			List<Person> practitioners = read("Practitioner", "family", new SearchParameterMap()).stream()
 					.map(resource -> new Person(id(resource), name(resource), npi(resource), roles.get(id(resource))))
@@ -80,7 +84,7 @@ public class PeopleController {
 			List<Person> patients = read("Patient", "family", new SearchParameterMap()).stream()
 					.map(resource -> new Person(id(resource), name(resource), null, null))
 					.toList();
-			return ResponseEntity.ok(new People(practitioners, patients, organizations));
+			return ResponseEntity.ok(new People(practitioners, patients, organizations, payers()));
 		} catch (RuntimeException e) {
 			log.warn("The people list could not be read: {}", e.getClass().getName());
 			return refuse(500, "The people of this server could not be read");
@@ -88,16 +92,32 @@ public class PeopleController {
 	}
 
 	/**
-	 * The payer Organizations also have an NPI, so the search needs the prov type. The NPI check runs again in code,
-	 * because a system-only token search does not exclude an identifier with a blank value.
+	 * The provider and the payer Organizations both have an NPI, so the search needs the type. The NPI check runs again
+	 * in code, because a system-only token search does not exclude an identifier with a blank value.
 	 */
-	private List<Person> organizations() {
+	private List<Person> organizations(String type) {
 		SearchParameterMap map = new SearchParameterMap();
-		map.add("type", new TokenParam(ORGANIZATION_TYPE_SYSTEM, "prov"));
+		map.add("type", new TokenParam(ORGANIZATION_TYPE_SYSTEM, type));
 		map.add("identifier", new TokenParam(NPI_SYSTEM, null));
 		return read("Organization", "name", map).stream()
 				.map(resource -> new Person(id(resource), name(resource), npi(resource), null))
 				.filter(organization -> organization.npi() != null)
+				.toList();
+	}
+
+	/**
+	 * The card starts with the first payer, so the payer with the most treatment relationship lists comes first. Payers
+	 * with an equal number stay in the order of their names. Only the first lists up to the read limit count.
+	 */
+	private List<Person> payers() {
+		SearchParameterMap map = new SearchParameterMap();
+		map.add("_profile", new UriParam(ProviderMatchGroups.TREATMENT_RELATIONSHIP_PROFILE));
+		Map<String, Long> lists = read("Group", "_id", map).stream()
+				.map(list -> referencedId(list, "managingEntity", "Organization"))
+				.filter(Objects::nonNull)
+				.collect(Collectors.groupingBy(payer -> payer, Collectors.counting()));
+		return organizations("pay").stream()
+				.sorted(Comparator.comparing((Person payer) -> lists.getOrDefault(payer.id(), 0L)).reversed())
 				.toList();
 	}
 
@@ -185,7 +205,7 @@ public class PeopleController {
 		return ResponseEntity.status(status).contentType(PLAIN_TEXT).body(reason);
 	}
 
-	record People(List<Person> practitioners, List<Person> patients, List<Person> organizations) {}
+	record People(List<Person> practitioners, List<Person> patients, List<Person> organizations, List<Person> payers) {}
 
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	record Person(String id, String name, String npi, String organization) {}

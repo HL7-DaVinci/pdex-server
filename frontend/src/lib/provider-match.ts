@@ -559,7 +559,7 @@ export function missingElements(block: MemberBlock): MissingElement[] {
       part,
       path,
       profile,
-      message: `${path} is missing. ${profile} requires it${alternative ? `, or ${alternative}` : ""}.`,
+      message: `${path} is missing. The ${profile} profile requires it${alternative ? `, or ${alternative}` : ""}.`,
     });
 
   // A name that holds only a use is no name

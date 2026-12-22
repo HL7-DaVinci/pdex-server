@@ -73,6 +73,18 @@ describe("start route", () => {
     ).toBeInTheDocument();
   });
 
+  it("goes to the payer page with a payer scenario", async () => {
+    localStorage.setItem("fhir-proxy-server-url", otherServer);
+    sessionStorage.setItem(
+      "fhir-open-scenario",
+      JSON.stringify({ [otherServer]: { scenario: "payer" } }),
+    );
+    status = { offered: true, signedIn: false };
+    renderStartPage();
+
+    expect(await screen.findByText("Navigate to /payer")).toBeInTheDocument();
+  });
+
   it("shows the patient list when signed in with no patient", async () => {
     status = { offered: true, signedIn: true };
     renderStartPage();

@@ -36,6 +36,10 @@ interface JsonEditorDialogProps {
   onClose: () => void;
   /** Called when user saves changes */
   onSave: (data: unknown) => void;
+  /** False for a caller that sends the data, because it is not saved yet */
+  successToast?: boolean;
+  /** Locks the text and Save while the caller sends the data */
+  saving?: boolean;
 }
 
 export const JsonEditorDialog = memo(function JsonEditorDialog({
@@ -44,6 +48,8 @@ export const JsonEditorDialog = memo(function JsonEditorDialog({
   description,
   onClose,
   onSave,
+  successToast = true,
+  saving = false,
 }: JsonEditorDialogProps) {
   const { effectiveTheme } = useTheme();
   const [copied, setCopied] = useState(false);
@@ -116,11 +122,11 @@ export const JsonEditorDialog = memo(function JsonEditorDialog({
     try {
       const parsed = JSON.parse(editedJson);
       onSave(parsed);
-      toast.success("Changes saved");
+      if (successToast) toast.success("Changes saved");
     } catch {
       toast.error("Failed to parse JSON");
     }
-  }, [editedJson, parseError, onSave]);
+  }, [editedJson, parseError, onSave, successToast]);
 
   const handleClose = useCallback(() => {
     onClose();
@@ -157,7 +163,7 @@ export const JsonEditorDialog = memo(function JsonEditorDialog({
               <Button
                 size="sm"
                 onClick={handleSave}
-                disabled={!hasChanges || !!parseError}
+                disabled={saving || !hasChanges || !!parseError}
               >
                 <Save className="h-4 w-4 mr-1" />
                 Save
@@ -182,6 +188,7 @@ export const JsonEditorDialog = memo(function JsonEditorDialog({
                 <textarea
                   className="mt-2 p-4 bg-muted rounded text-xs w-full h-64 font-mono"
                   value={editedJson}
+                  readOnly={saving}
                   onChange={(e) => handleEditorChange(e.target.value)}
                 />
               </div>
@@ -201,7 +208,7 @@ export const JsonEditorDialog = memo(function JsonEditorDialog({
                 onChange={handleEditorChange}
                 theme={monacoTheme}
                 options={{
-                  readOnly: false,
+                  readOnly: saving,
                   minimap: { enabled: false },
                   fontSize: 13,
                   lineNumbers: "on",

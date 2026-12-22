@@ -9,6 +9,11 @@ vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: ReactNode }) => <a href="/">{children}</a>,
   Outlet: () => <p>Page</p>,
   useNavigate: () => vi.fn(),
+  useLocation: ({
+    select,
+  }: {
+    select: (location: { href: string }) => string;
+  }) => select({ href: "/" }),
 }));
 // jsdom has no matchMedia, which the theme reads
 vi.mock("@/components/theme-toggle", () => ({ ThemeToggle: () => null }));
@@ -113,5 +118,22 @@ describe("root navigation", () => {
     expect(screen.getByText("Groups")).toBeInTheDocument();
     expect(screen.getByText("Provider Access")).toBeInTheDocument();
     expect(screen.queryByText("Patient record")).toBeNull();
+  });
+
+  it("shows the one payer item and its badge for a payer scenario", async () => {
+    localStorage.setItem("fhir-proxy-server-url", otherServer);
+    sessionStorage.setItem(
+      "fhir-open-scenario",
+      JSON.stringify({ [otherServer]: { scenario: "payer" } }),
+    );
+    status = { offered: true, signedIn: false };
+    renderRoot();
+
+    const link = await screen.findByRole("link", {
+      name: "Lists",
+    });
+    expect(link).toBeInTheDocument();
+    expect(screen.getByText("Treatment Relationships")).toBeInTheDocument();
+    expect(screen.queryByText("Match")).toBeNull();
   });
 });

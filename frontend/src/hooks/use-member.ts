@@ -1,4 +1,5 @@
 import { useSignInStatus } from "@/components/sign-in-section";
+import type { B2bScenario } from "@/lib/sign-in";
 import { useFhirServer } from "./use-fhir-server";
 import { useOpenScenario } from "./use-open-scenario";
 
@@ -25,12 +26,12 @@ export function useMemberId(): {
 }
 
 /**
- * `provider` is true while a B2B token is signed in, and while nobody is
- * signed in and the open scenario of the selected server is Provider Access.
+ * `active` is true while a B2B token of `scenario` is signed in, and while
+ * nobody is signed in and the open scenario of the selected server is that one.
  * `signedIn` is true while somebody is.
  */
-export function useProviderScenario(): {
-  provider: boolean;
+export function useB2bScenario(scenario: B2bScenario): {
+  active: boolean;
   signedIn: boolean;
   isLoading: boolean;
 } {
@@ -39,9 +40,10 @@ export function useProviderScenario(): {
   const { openScenario } = useOpenScenario();
   const signedIn = query.data?.signedIn === true;
   return {
-    provider: signedIn
-      ? query.data?.grant === "client_credentials"
-      : openScenario?.scenario === "provider",
+    active: signedIn
+      ? query.data?.grant === "client_credentials" &&
+        (query.data.scenario ?? "provider") === scenario
+      : openScenario?.scenario === scenario,
     signedIn,
     isLoading: server !== undefined && query.isPending,
   };

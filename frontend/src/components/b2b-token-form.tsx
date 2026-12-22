@@ -26,6 +26,7 @@ import {
   isB2bObject,
   isSelectObject,
   parsePurposes,
+  payerOptions,
   type RequesterOption,
   readPurposes,
   readText,
@@ -35,6 +36,7 @@ import {
   writeText,
 } from "@/lib/b2b-token";
 import {
+  type B2bScenario,
   getPeople,
   getStoredB2bFields,
   type People,
@@ -60,11 +62,13 @@ const PURPOSE_PLACEHOLDER = "urn:oid:2.16.840.1.113883.5.8#..., ...";
 
 function RequesterSelect({
   id,
+  scenario,
   options,
   selected,
   onSelect,
 }: {
   id: string;
+  scenario: B2bScenario;
   options: RequesterOption[];
   /** Undefined when the fields hold a value that no option gives. */
   selected: string | undefined;
@@ -72,7 +76,7 @@ function RequesterSelect({
 }) {
   return (
     <div className="space-y-1">
-      <Label htmlFor={id}>Requester</Label>
+      <Label htmlFor={id}>{scenario === "payer" ? "Payer" : "Requester"}</Label>
       <Select value={selected ?? ""} onValueChange={onSelect}>
         <SelectTrigger
           id={id}
@@ -91,20 +95,22 @@ function RequesterSelect({
                     {`Organization/${organization.id}`}
                   </span>{" "}
                 </span>
-                <span>
-                  {practitioner ? (
-                    <>
-                      {practitioner.name}{" "}
-                      <span className="font-mono text-xs text-muted-foreground">
-                        {`Practitioner/${practitioner.id}`}
+                {scenario === "provider" && (
+                  <span>
+                    {practitioner ? (
+                      <>
+                        {practitioner.name}{" "}
+                        <span className="font-mono text-xs text-muted-foreground">
+                          {`Practitioner/${practitioner.id}`}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-muted-foreground">
+                        No practitioner
                       </span>
-                    </>
-                  ) : (
-                    <span className="text-muted-foreground">
-                      No practitioner
-                    </span>
-                  )}
-                </span>
+                    )}
+                  </span>
+                )}
               </span>
             </SelectItem>
           ))}
@@ -115,17 +121,19 @@ function RequesterSelect({
 }
 
 /**
- * The Provider Access card of an offered B2B token. With `withPeople`, it
- * starts from the Organization and the Practitioner of the server, and shows
+ * The card of an offered B2B token. With `withPeople`, it starts from the
+ * Organizations (and for a provider the Practitioners) of the server, and shows
  * the form only after that read ends, because the form takes its start values
  * once.
  */
 export function B2bTokenForm({
   server,
+  scenario,
   offer,
   withPeople,
 }: {
   server: string;
+  scenario: B2bScenario;
   offer: UdapB2bStatus;
   withPeople: boolean;
 }) {
@@ -146,7 +154,12 @@ export function B2bTokenForm({
           The app could not read the people of this server.
         </p>
       )}
-      <B2bTokenFields server={server} offer={offer} people={data} />
+      <B2bTokenFields
+        server={server}
+        scenario={scenario}
+        offer={offer}
+        people={data}
+      />
     </>
   );
 }
@@ -157,19 +170,22 @@ export function B2bTokenForm({
  */
 function B2bTokenFields({
   server,
+  scenario,
   offer,
   people,
 }: {
   server: string;
+  scenario: B2bScenario;
   offer: UdapB2bStatus;
   people: People | undefined;
 }) {
   const id = useId();
   const queryClient = useQueryClient();
-  const [stored] = useState(() => getStoredB2bFields(server));
+  const [stored] = useState(() => getStoredB2bFields(server, scenario));
   const [scope, setScope] = useState(stored.scope);
   const [sendObject, setSendObject] = useState(stored.sendObject);
-  const options = requesterOptions(people);
+  const options =
+    scenario === "payer" ? payerOptions(people) : requesterOptions(people);
   const [body, setBody] = useState<B2bObject>(
     () => stored.hl7B2b ?? defaultB2bObject(options),
   );
@@ -190,9 +206,14 @@ function B2bTokenFields({
 
   const request = useMutation({
     mutationFn: () => {
-      setStoredB2bFields(server, { scope, sendObject, hl7B2b: body });
+      setStoredB2bFields(server, scenario, {
+        scope,
+        sendObject,
+        hl7B2b: body,
+      });
       return requestB2bToken({
         server,
+        scenario,
         scope,
         tokenEndpoint: offer.tokenEndpoint ?? "",
         registrationEndpoint: offer.registrationEndpoint ?? "",
@@ -238,6 +259,7 @@ function B2bTokenFields({
           {options.length > 0 && (
             <RequesterSelect
               id={`${id}-requester`}
+              scenario={scenario}
               options={options}
               selected={selectedRequester(body, options)?.value}
               onSelect={(value) => {

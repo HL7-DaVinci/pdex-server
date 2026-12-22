@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 import org.hl7.fhir.instance.model.api.IBaseResource;
@@ -65,23 +66,33 @@ class TestDataIT {
 
   @Test
   void thePeopleListHasAProviderOrganizationWithAnNpi() throws IOException {
-    HttpHeaders headers = new HttpHeaders();
-    headers.add("X-App-Request", "1");
-    ResponseEntity<String> response = restTemplate.exchange(
-        "/auth/people", HttpMethod.GET, new HttpEntity<>(headers), String.class);
-    assertEquals(200, response.getStatusCode().value(), response.getBody());
-    JsonNode organizations = new ObjectMapper().readTree(response.getBody()).path("organizations");
-    assertTrue(organizations.size() > 0, response.getBody());
+    JsonNode people = people();
+    JsonNode organizations = people.path("organizations");
+    assertTrue(organizations.size() > 0, people.toString());
     organizations.forEach(organization -> assertTrue(organization.hasNonNull("npi"), organization.toString()));
     Set<String> organizationIds = new HashSet<>(organizations.findValuesAsText("id"));
-    JsonNode practitioners = new ObjectMapper().readTree(response.getBody()).path("practitioners");
+    JsonNode practitioners = people.path("practitioners");
     assertTrue(practitioners.findValuesAsText("organization").stream().anyMatch(organizationIds::contains),
-        response.getBody());
+        people.toString());
+  }
+
+  @Test
+  void thePayerOfTheMostListsIsTheFirstOfThePeopleList() throws IOException {
+    assertEquals(List.of("payer-a", "payer-c", "payer-b"), people().path("payers").findValuesAsText("id"));
   }
 
   @Test
   void theIgExamplesStillLoad() {
     assertDoesNotThrow(() -> read("Patient", "1"));
+  }
+
+  private JsonNode people() throws IOException {
+    HttpHeaders headers = new HttpHeaders();
+    headers.add("X-App-Request", "1");
+    ResponseEntity<String> response = restTemplate.exchange(
+        "/auth/people", HttpMethod.GET, new HttpEntity<>(headers), String.class);
+    assertEquals(200, response.getStatusCode().value(), response.getBody());
+    return new ObjectMapper().readTree(response.getBody());
   }
 
   private IBaseResource read(String type, String id) {

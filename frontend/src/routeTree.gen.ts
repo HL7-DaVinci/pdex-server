@@ -11,10 +11,12 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as PatientRouteImport } from './routes/patient'
+import { Route as PayerRouteImport } from './routes/payer'
 import { Route as ProviderRouteImport } from './routes/provider'
 import { Route as PatientIndexRouteImport } from './routes/patient/index'
 import { Route as PatientConsentRouteImport } from './routes/patient/consent'
 import { Route as PatientsPatientIdRouteImport } from './routes/patients/$patientId'
+import { Route as PayerIndexRouteImport } from './routes/payer/index'
 import { Route as ProviderIndexRouteImport } from './routes/provider/index'
 import { Route as PatientPriorAuthorizationsIndexRouteImport } from './routes/patient/prior-authorizations/index'
 import { Route as PatientPriorAuthorizationsIdRouteImport } from './routes/patient/prior-authorizations/$id'
@@ -32,6 +34,11 @@ const IndexRoute = IndexRouteImport.update({
 const PatientRoute = PatientRouteImport.update({
   id: '/patient',
   path: '/patient',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PayerRoute = PayerRouteImport.update({
+  id: '/payer',
+  path: '/payer',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ProviderRoute = ProviderRouteImport.update({
@@ -53,6 +60,11 @@ const PatientsPatientIdRoute = PatientsPatientIdRouteImport.update({
   id: '/patients/$patientId',
   path: '/patients/$patientId',
   getParentRoute: () => rootRouteImport,
+} as any)
+const PayerIndexRoute = PayerIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => PayerRoute,
 } as any)
 const ProviderIndexRoute = ProviderIndexRouteImport.update({
   id: '/',
@@ -102,10 +114,12 @@ const ProviderGroupsGroupIdRoute = ProviderGroupsGroupIdRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/patient': typeof PatientRouteWithChildren
+  '/payer': typeof PayerRouteWithChildren
   '/provider': typeof ProviderRouteWithChildren
   '/patient/consent': typeof PatientConsentRoute
   '/patients/$patientId': typeof PatientsPatientIdRouteWithChildren
   '/patient/': typeof PatientIndexRoute
+  '/payer/': typeof PayerIndexRoute
   '/provider/': typeof ProviderIndexRoute
   '/patient/prior-authorizations/$id': typeof PatientPriorAuthorizationsIdRoute
   '/patients/$patientId/conditions': typeof PatientsPatientIdConditionsRoute
@@ -119,6 +133,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/patient/consent': typeof PatientConsentRoute
   '/patient': typeof PatientIndexRoute
+  '/payer': typeof PayerIndexRoute
   '/provider': typeof ProviderIndexRoute
   '/patient/prior-authorizations/$id': typeof PatientPriorAuthorizationsIdRoute
   '/patients/$patientId/conditions': typeof PatientsPatientIdConditionsRoute
@@ -132,10 +147,12 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/patient': typeof PatientRouteWithChildren
+  '/payer': typeof PayerRouteWithChildren
   '/provider': typeof ProviderRouteWithChildren
   '/patient/consent': typeof PatientConsentRoute
   '/patients/$patientId': typeof PatientsPatientIdRouteWithChildren
   '/patient/': typeof PatientIndexRoute
+  '/payer/': typeof PayerIndexRoute
   '/provider/': typeof ProviderIndexRoute
   '/patient/prior-authorizations/$id': typeof PatientPriorAuthorizationsIdRoute
   '/patients/$patientId/conditions': typeof PatientsPatientIdConditionsRoute
@@ -150,10 +167,12 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/patient'
+    | '/payer'
     | '/provider'
     | '/patient/consent'
     | '/patients/$patientId'
     | '/patient/'
+    | '/payer/'
     | '/provider/'
     | '/patient/prior-authorizations/$id'
     | '/patients/$patientId/conditions'
@@ -167,6 +186,7 @@ export interface FileRouteTypes {
     | '/'
     | '/patient/consent'
     | '/patient'
+    | '/payer'
     | '/provider'
     | '/patient/prior-authorizations/$id'
     | '/patients/$patientId/conditions'
@@ -179,10 +199,12 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/patient'
+    | '/payer'
     | '/provider'
     | '/patient/consent'
     | '/patients/$patientId'
     | '/patient/'
+    | '/payer/'
     | '/provider/'
     | '/patient/prior-authorizations/$id'
     | '/patients/$patientId/conditions'
@@ -196,6 +218,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   PatientRoute: typeof PatientRouteWithChildren
+  PayerRoute: typeof PayerRouteWithChildren
   ProviderRoute: typeof ProviderRouteWithChildren
   PatientsPatientIdRoute: typeof PatientsPatientIdRouteWithChildren
 }
@@ -214,6 +237,13 @@ declare module '@tanstack/react-router' {
       path: '/patient'
       fullPath: '/patient'
       preLoaderRoute: typeof PatientRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/payer': {
+      id: '/payer'
+      path: '/payer'
+      fullPath: '/payer'
+      preLoaderRoute: typeof PayerRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/provider': {
@@ -243,6 +273,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/patients/$patientId'
       preLoaderRoute: typeof PatientsPatientIdRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/payer/': {
+      id: '/payer/'
+      path: '/'
+      fullPath: '/payer/'
+      preLoaderRoute: typeof PayerIndexRouteImport
+      parentRoute: typeof PayerRoute
     }
     '/provider/': {
       id: '/provider/'
@@ -320,6 +357,16 @@ const PatientRouteChildren: PatientRouteChildren = {
 const PatientRouteWithChildren =
   PatientRoute._addFileChildren(PatientRouteChildren)
 
+interface PayerRouteChildren {
+  PayerIndexRoute: typeof PayerIndexRoute
+}
+
+const PayerRouteChildren: PayerRouteChildren = {
+  PayerIndexRoute: PayerIndexRoute,
+}
+
+const PayerRouteWithChildren = PayerRoute._addFileChildren(PayerRouteChildren)
+
 interface ProviderRouteChildren {
   ProviderIndexRoute: typeof ProviderIndexRoute
   ProviderGroupsGroupIdRoute: typeof ProviderGroupsGroupIdRoute
@@ -354,6 +401,7 @@ const PatientsPatientIdRouteWithChildren =
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   PatientRoute: PatientRouteWithChildren,
+  PayerRoute: PayerRouteWithChildren,
   ProviderRoute: ProviderRouteWithChildren,
   PatientsPatientIdRoute: PatientsPatientIdRouteWithChildren,
 }

@@ -23,7 +23,7 @@ import {
 import { useOpenScenario } from "@/hooks/use-open-scenario";
 import { usePagedSearch } from "@/hooks/use-paged-search";
 import { formatPatientName } from "@/lib/clinical-formatters";
-import { getPeople, type SignInStatus } from "@/lib/sign-in";
+import { type B2bScenario, getPeople, type SignInStatus } from "@/lib/sign-in";
 
 export const PATIENT_SCOPE =
   "openid fhirUser launch/patient patient/*.rs patient/Consent.cu";
@@ -120,15 +120,17 @@ function ScenarioCard({
 
 /**
  * Shows the PDex scenarios. `children` is the content of the Patient Access
- * card and `provider` the content of the Provider Access card. The other
- * scenarios do not sign in.
+ * card, `provider` of the Provider Access card and `payer` of the Treatment
+ * Relationships card. Payer-to-Payer does not sign in.
  */
 export function ScenarioChooser({
   children,
   provider,
+  payer,
 }: {
   children: ReactNode;
   provider: ReactNode;
+  payer: ReactNode;
 }) {
   return (
     <>
@@ -144,6 +146,12 @@ export function ScenarioChooser({
         description="The app server gets a B2B token (client credentials with hl7-b2b) for a provider organization."
       >
         {provider}
+      </ScenarioCard>
+      <ScenarioCard
+        title="Treatment Relationships"
+        description="A payer maintains the list of providers that treat each member."
+      >
+        {payer}
       </ScenarioCard>
       <ScenarioCard
         title="Payer-to-Payer"
@@ -260,16 +268,16 @@ export function OpenPatientPicker() {
   );
 }
 
-/** Starts the Provider Access scenario on a server that needs no sign-in. */
-export function OpenProviderStart() {
+/** Starts the scenario of a B2B card on a server that needs no sign-in. */
+export function OpenB2bStart({ scenario }: { scenario: B2bScenario }) {
   const { setOpenScenario } = useOpenScenario();
   const navigate = useNavigate();
   return (
     <Button
       size="sm"
       onClick={() => {
-        setOpenScenario({ scenario: "provider" });
-        void navigate({ to: "/provider" });
+        setOpenScenario({ scenario });
+        void navigate({ to: `/${scenario}` });
       }}
     >
       Start

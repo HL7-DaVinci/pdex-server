@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.hl7.fhir.instance.model.api.IBaseResource;
 import org.hl7.fhir.r4.model.Group;
@@ -29,6 +31,8 @@ public final class ProviderAccessOwner {
   public static final String TYPE_LABEL_SYSTEM = "http://example.org/pdex-server/CodeSystem/result-file-type";
   // The longest code of a meta.security label that HAPI stores.
   public static final int MAX_OWNER_LENGTH = 200;
+
+  private static final Pattern NPI_FORM = Pattern.compile("urn:oid:2\\.16\\.840\\.1\\.113883\\.4\\.6#([0-9]+)");
 
   private static final Set<String> RESULT_PROFILES = Set.of(
       ProviderMatchGroups.MATCH_PROFILE, ProviderMatchGroups.NO_MATCH_PROFILE, ProviderMatchGroups.OPT_OUT_PROFILE);
@@ -57,6 +61,12 @@ public final class ProviderAccessOwner {
   /** The organization_id claim as sent, or null when it is not a usable owner value. */
   public String owner() {
     return owner;
+  }
+
+  /** The digits of an owner value in the NPI form urn:oid:2.16.840.1.113883.4.6#<digits>, or null for another form. */
+  public String npi() {
+    Matcher matcher = NPI_FORM.matcher(Objects.toString(owner, ""));
+    return matcher.matches() ? matcher.group(1) : null;
   }
 
   /** The owner value. A token with no usable owner value cannot use the Provider Access operations. */

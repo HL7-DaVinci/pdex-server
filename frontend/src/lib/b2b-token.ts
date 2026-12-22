@@ -1,9 +1,13 @@
-import type { Person } from "@/lib/sign-in";
+import type { B2bScenario, Person } from "@/lib/sign-in";
 
 /** The `hl7-b2b` object as the tester holds it. It is sent as it is, so any member can be wrong. */
 export type B2bObject = Record<string, unknown>;
 
-export const DEFAULT_B2B_SCOPE = "system/*.rs";
+export const DEFAULT_B2B_SCOPES: Record<B2bScenario, string> = {
+  provider: "system/*.rs",
+  payer:
+    "system/Group.cruds system/Patient.rs system/Practitioner.rs system/PractitionerRole.rs system/Organization.rs",
+};
 
 export const B2B_TEXT_MEMBERS = [
   "version",
@@ -98,6 +102,16 @@ export function requesterOptions(people?: {
           practitioner,
         }));
   });
+}
+
+/** A payer requests for itself, so each option has no Practitioner. */
+export function payerOptions(people?: {
+  payers?: Person[];
+}): RequesterOption[] {
+  return (people?.payers ?? []).map((organization) => ({
+    value: organization.id,
+    organization,
+  }));
 }
 
 /** Writes the organization members and the subject members of the option, or removes the subject members. */

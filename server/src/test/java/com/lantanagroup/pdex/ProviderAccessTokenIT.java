@@ -80,6 +80,9 @@ class ProviderAccessTokenIT {
   private static final String TYPE_LABEL = "http://example.org/pdex-server/CodeSystem/result-file-type";
   private static final String MATCH_PROFILE =
       "http://hl7.org/fhir/us/davinci-pdex/StructureDefinition/pdex-provider-member-match";
+  private static final String LIST_PROFILE =
+      "http://hl7.org/fhir/us/davinci-pdex/StructureDefinition/pdex-treatment-relationship";
+  private static final String NPI_SYSTEM = "http://hl7.org/fhir/sid/us-npi";
   private static final String SNAPSHOT = "hl7.fhir.us.davinci-pdex#provider-snapshot";
   private static final String ALL = "system/*.rs";
   private static final ObjectMapper JSON = new ObjectMapper();
@@ -168,6 +171,43 @@ class ProviderAccessTokenIT {
     assertTrue(pages >= groupsOfA.size(), "pages: " + pages);
     assertEquals(groupsOfA, new HashSet<>(found));
     assertTrue(found.stream().noneMatch(groupsOfB::contains));
+  }
+
+  @Test
+  void payerSearchHoldsOnlyItsOwnLists() throws Exception {
+    String lists = "Group?_profile=" + LIST_PROFILE;
+    Set<String> listsOfA = new HashSet<>(ids(expect(200, NO_CLAIMS, "GET",
+        lists + "&managing-entity=Organization/payer-a", null)));
+    Set<String> listsOfC = new HashSet<>(ids(expect(200, NO_CLAIMS, "GET",
+        lists + "&managing-entity=Organization/payer-c", null)));
+    assertTrue(listsOfA.size() >= 2 && !listsOfC.isEmpty(), listsOfA + " " + listsOfC);
+    String matched = "Group/" + match(provider("urn:test:payer-search", ALL), 1).matchedGroup();
+    Caller payer = provider(npiForm("payer-a"), "system/Group.rs");
+
+    List<String> found = new ArrayList<>();
+    int pages = 0;
+    for (String url = lists + "&_count=1"; url != null; pages++) {
+      JsonNode page = JSON.readTree(expect(200, payer, "GET", url, null).body());
+      found.addAll(ids(page));
+      url = next(page);
+    }
+    assertEquals(listsOfA, new HashSet<>(found));
+    assertTrue(pages >= listsOfA.size(), "pages: " + pages);
+    assertEquals(listsOfA, new HashSet<>(ids(expect(200, payer, "GET",
+        lists + "&managing-entity=Organization/payer-a", null))));
+    assertEquals(List.of(), ids(expect(200, payer, "GET", lists + "&managing-entity=Organization/payer-c", null)));
+    assertEquals(List.of(), ids(expect(200, provider(npiForm("provider-a"), "system/Group.rs"), "GET", lists, null)));
+
+    // Each result Group names the payer in managingEntity, so a search that also asks for another profile must keep the
+    // owner identifier.
+    assertTrue(ids(expect(200, NO_CLAIMS, "GET", lists + "," + MATCH_PROFILE
+        + "&_count=200&managing-entity:Organization.identifier=" + NPI_SYSTEM + "%7C" + npi("payer-a"), null))
+        .contains(matched));
+    for (String search : List.of(lists + "," + MATCH_PROFILE, lists + "&_profile=" + MATCH_PROFILE,
+        "Group?_profile:below=" + LIST_PROFILE, lists + "&_profile:below=" + MATCH_PROFILE, "Group?_profile=",
+        lists + "&_profile=", "Group?_profile=" + MATCH_PROFILE, "Group")) {
+      assertEquals(List.of(), ids(expect(200, payer, "GET", search, null)), search);
+    }
   }
 
   @Test
@@ -399,6 +439,15 @@ class ProviderAccessTokenIT {
 
   private static Caller provider(String organizationId, String scope) {
     return new Caller(claims(organizationId, scope));
+  }
+
+  /** The organization_id of a token for a seed Organization. */
+  private String npiForm(String organization) throws Exception {
+    return "urn:oid:2.16.840.1.113883.4.6#" + npi(organization);
+  }
+
+  private String npi(String organization) throws Exception {
+    return JSON.readTree(read(NO_CLAIMS, "Organization/" + organization)).at("/identifier/0/value").asText();
   }
 
   private static Map<String, Object> claims(String organizationId, String scope) {

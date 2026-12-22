@@ -62,6 +62,18 @@ class ProviderAccessOwnerTest {
   }
 
   @Test
+  void npiIsTheDigitsOfAnOrganizationIdInTheNpiForm() {
+    String npiForm = "urn:oid:2.16.840.1.113883.4.6#";
+    assertEquals("1234567893", ProviderAccessOwner.ofClaims(claims(npiForm + "1234567893", null)).npi());
+    for (Object other : new Object[] {null, 42, "1234567893", npiForm, npiForm + "12a", npiForm + "1,2", npiForm + "1|2",
+        npiForm + "1 ", npiForm + "1\n", " " + npiForm + "1", npiForm + "\u0661", npiForm + "1#2",
+        "URN:OID:2.16.840.1.113883.4.6#1", "urn:oid:2.16.840.1.113883.4.7#1", "urn:oid:2x16.840.1.113883.4.6#1",
+        "urn:oid:2.16.840.1.113883.4.6.1", npiForm + "1".repeat(200)}) {
+      assertNull(ProviderAccessOwner.ofClaims(claims(other, null)).npi(), String.valueOf(other));
+    }
+  }
+
+  @Test
   void ownerIdentifierMatchesOnlyTheExactSystemAndValue() {
     Group group = new Group();
     group.addIdentifier(new Identifier().setSystem("http://hl7.org/fhir/sid/us-npi").setValue("urn:org:a"));

@@ -11,12 +11,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.hl7.fhir.instance.model.api.IBaseResource;
 import org.hl7.fhir.r4.model.Consent;
 import org.hl7.fhir.r4.model.ExplanationOfBenefit;
+import org.hl7.fhir.r4.model.Identifier;
 import org.hl7.fhir.r4.model.Provenance;
 import org.hl7.fhir.r4.model.Reference;
 import org.junit.jupiter.api.BeforeAll;
@@ -96,6 +98,20 @@ class TestDataTest {
         }
       }
     }
+  }
+
+  @Test
+  void eachNpiNamesOneResource() {
+    Map<String, List<String>> resourcesByNpi = files.stream()
+        .filter(file -> CTX.getResourceDefinition(file.resource()).getChildByName("identifier") != null)
+        .flatMap(file -> CTX.newTerser().getValues(file.resource(), "identifier", Identifier.class).stream()
+            .filter(identifier -> "http://hl7.org/fhir/sid/us-npi".equals(identifier.getSystem()))
+            .map(identifier -> Map.entry(identifier.getValue(), file.reference())))
+        .collect(Collectors.groupingBy(Map.Entry::getKey, TreeMap::new,
+            Collectors.mapping(Map.Entry::getValue, Collectors.toList())));
+    assertFalse(resourcesByNpi.isEmpty());
+    resourcesByNpi.values().removeIf(references -> references.size() == 1);
+    assertEquals(Map.of(), resourcesByNpi);
   }
 
   @Test

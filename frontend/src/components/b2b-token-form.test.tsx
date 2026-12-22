@@ -8,7 +8,11 @@ import {
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_B2B_OBJECT } from "@/lib/b2b-token";
-import { getStoredB2bFields, setStoredB2bFields } from "@/lib/sign-in";
+import {
+  type B2bScenario,
+  getStoredB2bFields,
+  setStoredB2bFields,
+} from "@/lib/sign-in";
 import { B2bTokenForm } from "./b2b-token-form";
 
 vi.mock("@/components/code-view", () => ({
@@ -83,10 +87,16 @@ const assign = vi.fn();
 function renderForm(
   withPeople = false,
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  scenario: B2bScenario = "provider",
 ) {
   return render(
     <QueryClientProvider client={client}>
-      <B2bTokenForm server="/fhir" offer={offer} withPeople={withPeople} />
+      <B2bTokenForm
+        server="/fhir"
+        scenario={scenario}
+        offer={offer}
+        withPeople={withPeople}
+      />
     </QueryClientProvider>,
   );
 }
@@ -156,6 +166,7 @@ describe("B2bTokenForm", () => {
     await waitFor(() => expect(assign).toHaveBeenCalledWith("/"));
     expect(sentBody()).toEqual({
       server: "/fhir",
+      scenario: "provider",
       scope: "system/*.rs",
       tokenEndpoint: offer.tokenEndpoint,
       registrationEndpoint: offer.registrationEndpoint,
@@ -204,10 +215,10 @@ describe("B2bTokenForm", () => {
     await waitFor(() => expect(assign).toHaveBeenCalled());
     first.unmount();
 
-    expect(getStoredB2bFields("/fhir").hl7B2b).toMatchObject({
+    expect(getStoredB2bFields("/fhir", "provider").hl7B2b).toMatchObject({
       organization_id: "org-1",
     });
-    expect(getStoredB2bFields("/other").hl7B2b).toBeUndefined();
+    expect(getStoredB2bFields("/other", "provider").hl7B2b).toBeUndefined();
   });
 
   it("keeps the comma that the tester types in the purpose list", () => {
@@ -298,7 +309,9 @@ describe("B2bTokenForm", () => {
     await waitFor(() => expect(assign).toHaveBeenCalled());
     first.unmount();
 
-    expect(getStoredB2bFields("/fhir").scope).toBe("system/Group.rs");
+    expect(getStoredB2bFields("/fhir", "provider").scope).toBe(
+      "system/Group.rs",
+    );
     renderForm();
     expect(screen.getByLabelText("Scopes")).toHaveValue("system/Group.rs");
     expect(screen.getByLabelText("organization_id")).toHaveValue("org-1");
@@ -375,7 +388,7 @@ describe("B2bTokenForm", () => {
     });
 
     it("shows the block at start when the stored organization_id matches no listed organization", async () => {
-      setStoredB2bFields("/fhir", {
+      setStoredB2bFields("/fhir", "provider", {
         scope: "system/*.rs",
         sendObject: true,
         hl7B2b: { version: "1", organization_id: "x#1" },
@@ -395,7 +408,7 @@ describe("B2bTokenForm", () => {
       };
 
       async function startWith(hl7B2b: Record<string, unknown>) {
-        setStoredB2bFields("/fhir", {
+        setStoredB2bFields("/fhir", "provider", {
           scope: "system/*.rs",
           sendObject: true,
           hl7B2b,
@@ -455,7 +468,7 @@ describe("B2bTokenForm", () => {
     });
 
     it("starts from the defaults when the stored object has no organization_id", async () => {
-      setStoredB2bFields("/fhir", {
+      setStoredB2bFields("/fhir", "provider", {
         scope: "system/*.rs",
         sendObject: true,
         hl7B2b: { version: "1" },
@@ -471,7 +484,7 @@ describe("B2bTokenForm", () => {
 
     it("keeps a stored object with an organization_id and shows Other value", async () => {
       const stored = { version: "1", organization_id: "x#1" };
-      setStoredB2bFields("/fhir", {
+      setStoredB2bFields("/fhir", "provider", {
         scope: "system/*.rs",
         sendObject: true,
         hl7B2b: stored,
@@ -564,7 +577,7 @@ describe("B2bTokenForm", () => {
     });
 
     it("removes subject_role with the subject members for an Organization with no Practitioner", async () => {
-      setStoredB2bFields("/fhir", {
+      setStoredB2bFields("/fhir", "provider", {
         scope: "system/*.rs",
         sendObject: true,
         hl7B2b: { ...defaults, subject_role: "r#1", extra: "1" },
@@ -584,7 +597,7 @@ describe("B2bTokenForm", () => {
     });
 
     it("keeps subject_role and an extra member when a pair is chosen", async () => {
-      setStoredB2bFields("/fhir", {
+      setStoredB2bFields("/fhir", "provider", {
         scope: "system/*.rs",
         sendObject: true,
         hl7B2b: { ...defaults, subject_role: "r#1", extra: "1" },
@@ -608,7 +621,7 @@ describe("B2bTokenForm", () => {
     });
 
     it("shows Other value and the block for a listed Organization with an unlinked Practitioner", async () => {
-      setStoredB2bFields("/fhir", {
+      setStoredB2bFields("/fhir", "provider", {
         scope: "system/*.rs",
         sendObject: true,
         hl7B2b: {
@@ -629,7 +642,7 @@ describe("B2bTokenForm", () => {
     });
 
     it("starts hidden with the option selected for a stored non-default option", async () => {
-      setStoredB2bFields("/fhir", {
+      setStoredB2bFields("/fhir", "provider", {
         scope: "system/*.rs",
         sendObject: true,
         hl7B2b: {
@@ -717,6 +730,91 @@ describe("B2bTokenForm", () => {
         false,
       );
       expect(screen.queryByRole("combobox")).toBeNull();
+    });
+  });
+
+  describe("for a payer", () => {
+    const payers = [
+      { id: "pay-2", name: "Second Plan", npi: "1234567805" },
+      { id: "pay-1", name: "First Plan", npi: "1234567804" },
+    ];
+    const payerObject = {
+      version: "1",
+      organization_id: "urn:oid:2.16.840.1.113883.4.6#1234567805",
+      organization_name: "Second Plan",
+      purpose_of_use: [PURPOSE],
+    };
+    const openPayer = async () => {
+      renderForm(true, undefined, "payer");
+      await screen.findByRole("button", { name: "Request token" });
+    };
+
+    beforeEach(() => {
+      Element.prototype.scrollIntoView = vi.fn();
+      peopleAnswer = () => new Response(JSON.stringify({ ...people, payers }));
+    });
+
+    it("sends the payer scenario with the complete object of the first payer", async () => {
+      await openPayer();
+      request();
+
+      await waitFor(() => expect(assign).toHaveBeenCalled());
+      expect(sentBody()).toMatchObject({
+        scenario: "payer",
+        scope:
+          "system/Group.cruds system/Patient.rs system/Practitioner.rs system/PractitionerRole.rs system/Organization.rs",
+      });
+      expect(sentBody().hl7B2b).toEqual(payerObject);
+    });
+
+    it("lists the payers under Payer with no practitioner line", async () => {
+      await openPayer();
+      fireEvent.keyDown(screen.getByRole("combobox", { name: "Payer" }), {
+        key: "Enter",
+      });
+      const texts = (await screen.findAllByRole("option")).map(
+        (option) => option.textContent,
+      );
+
+      expect(texts).toEqual([
+        "Second Plan Organization/pay-2 ",
+        "First Plan Organization/pay-1 ",
+      ]);
+    });
+
+    it("keeps its stored fields apart from the provider card", async () => {
+      await openPayer();
+      fireEvent.change(screen.getByLabelText("Scopes"), {
+        target: { value: "system/Group.rs" },
+      });
+      request();
+      await waitFor(() => expect(assign).toHaveBeenCalled());
+
+      expect(getStoredB2bFields("/fhir", "payer").scope).toBe(
+        "system/Group.rs",
+      );
+      expect(getStoredB2bFields("/fhir", "provider")).toEqual({
+        scope: "system/*.rs",
+        sendObject: true,
+        hl7B2b: undefined,
+      });
+      expect(
+        Object.keys(
+          JSON.parse(localStorage.getItem("fhir-b2b-token-payer") ?? "{}"),
+        ),
+      ).toEqual(["/fhir"]);
+      expect(localStorage.getItem("fhir-b2b-token")).toBeNull();
+    });
+
+    it("has no options and takes typed values with no payers in the answer", async () => {
+      peopleAnswer = () => new Response(JSON.stringify(people));
+      await openPayer();
+      expect(screen.queryByRole("combobox")).toBeNull();
+      type("organization_id", "org-1");
+      request();
+
+      await waitFor(() => expect(assign).toHaveBeenCalled());
+      expect(sentBody().hl7B2b).toMatchObject({ organization_id: "org-1" });
     });
   });
 });

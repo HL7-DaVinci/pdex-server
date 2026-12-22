@@ -879,15 +879,15 @@ describe("missingElements", () => {
       path: "Patient.birthDate",
       profile: "HRex Patient Demographics",
       message:
-        "Patient.birthDate is missing. HRex Patient Demographics requires it.",
+        "Patient.birthDate is missing. The HRex Patient Demographics profile requires it.",
     });
     expect(missingElements(without("patient", "gender"))[0].message).toBe(
-      "Patient.gender is missing. HRex Patient Demographics requires it, or the us-core-birthsex extension.",
+      "Patient.gender is missing. The HRex Patient Demographics profile requires it, or the us-core-birthsex extension.",
     );
     expect(
       missingElements(without("coverage", "subscriberId"))[0].message,
     ).toBe(
-      "Coverage.subscriberId is missing. HRex Coverage requires it, or a Coverage.identifier of type MB.",
+      "Coverage.subscriberId is missing. The HRex Coverage profile requires it, or a Coverage.identifier of type MB.",
     );
   });
 

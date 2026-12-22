@@ -64,7 +64,7 @@ class LoginFilterTest {
 	void proxyDestinationGetsOnlyTheTokenOfItsServer() throws ServletException, IOException {
 		MockHttpSession session = signedIn(
 				new TokenSet(Kind.LISTED, URI.create(LISTED), "at-listed", null, "user/*.rs", null, null, false,
-						GrantType.AUTHORIZATION_CODE, null));
+						GrantType.AUTHORIZATION_CODE, null, null));
 		assertEquals("Bearer at-listed", filter(proxy(session, url(LISTED + "/Patient"))).getHeader("Authorization"));
 		for (String query : List.of(url("https://listed.example/fhir2/Patient"), url("https://other.example/fhir/Patient"),
 				"url=%zz")) {
@@ -91,7 +91,7 @@ class LoginFilterTest {
 
 	private static TokenSet own(Instant expiresAt) {
 		return new TokenSet(Kind.OWN, URI.create("http://app.example/fhir"), "at-1", expiresAt, "user/*.rs", null, null,
-				false, GrantType.AUTHORIZATION_CODE, null);
+				false, GrantType.AUTHORIZATION_CODE, null, null);
 	}
 
 	private static MockHttpSession signedIn(TokenSet set) {

@@ -75,6 +75,14 @@ describe("useOpenScenario", () => {
     expect(result.current.openScenario).toEqual({ scenario: "provider" });
   });
 
+  it("reads the payer form that it set", () => {
+    const { result } = renderHook(() => useOpenScenario());
+
+    act(() => result.current.setOpenScenario({ scenario: "payer" }));
+
+    expect(result.current.openScenario).toEqual({ scenario: "payer" });
+  });
+
   it("reads undefined for an entry of an unknown form", () => {
     const { result } = renderHook(() => useOpenScenario());
     act(() => result.current.setOpenScenario(choice));
@@ -83,7 +91,7 @@ describe("useOpenScenario", () => {
     );
     sessionStorage.setItem(
       STORAGE_KEY,
-      JSON.stringify({ [serverUrl]: { scenario: "payer" } }),
+      JSON.stringify({ [serverUrl]: { scenario: "other" } }),
     );
 
     const fresh = renderHook(() => useOpenScenario());
