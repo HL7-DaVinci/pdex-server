@@ -23,16 +23,13 @@ import {
   SignInGate,
   useSignInRequired,
 } from "@/components/sign-in-gate";
-import { useSignInStatus } from "@/components/sign-in-section";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { useFhirServer } from "@/hooks/use-fhir-server";
 import { useB2bScenario, useMemberId } from "@/hooks/use-member";
 import { NotFoundComponent } from "./-not-found";
 
-const patientNavItems = [{ label: "Patients", to: "/", icon: Users }] as const;
-const exactNavTargets = new Set<string>(["/", "/patient", "/provider"]);
+const exactNavTargets = new Set<string>(["/patient", "/provider"]);
 const memberNavItems = [
   { label: "Patient record", to: "/patient", icon: FileText },
   {
@@ -64,8 +61,6 @@ function RootComponent() {
   const { active: provider } = useB2bScenario("provider");
   const { active: payer } = useB2bScenario("payer");
   const signInRequired = useSignInRequired();
-  const { serverUrl } = useFhirServer();
-  const { query: statusQuery } = useSignInStatus(serverUrl);
   const navItems =
     memberLoading || signInRequired !== false
       ? []
@@ -75,9 +70,7 @@ function RootComponent() {
           ? providerNavItems
           : payer
             ? payerNavItems
-            : statusQuery.data?.signedIn
-              ? patientNavItems
-              : [];
+            : [];
 
   return (
     <TooltipProvider>
@@ -105,12 +98,15 @@ function RootComponent() {
                 <Link
                   key={item.to}
                   to={item.to}
-                  className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm transition-colors hover:bg-accent hover:text-foreground"
                   activeProps={{
-                    className:
-                      "flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm bg-accent text-foreground font-medium",
+                    className: "bg-accent text-foreground font-medium",
                   }}
-                  activeOptions={{ exact: exactNavTargets.has(item.to) }}
+                  inactiveProps={{ className: "text-muted-foreground" }}
+                  activeOptions={{
+                    exact: exactNavTargets.has(item.to),
+                    includeSearch: false,
+                  }}
                 >
                   <item.icon className="h-4 w-4" />
                   <span>{item.label}</span>
@@ -121,13 +117,12 @@ function RootComponent() {
 
           <div className="flex min-w-0 items-center gap-3 [&>*:not(:first-child)]:shrink-0">
             <SignedInUser />
-            <ServerStatus showLatency />
+            <ServerStatus />
             <ThemeToggle />
 
             <Button
               variant="ghost"
-              size="icon"
-              className="h-8 w-8"
+              size="icon-sm"
               onClick={() => setRequestLogOpen(!requestLogOpen)}
               aria-label="Toggle FHIR requests"
               aria-pressed={requestLogOpen}
@@ -137,8 +132,7 @@ function RootComponent() {
 
             <Button
               variant="ghost"
-              size="icon"
-              className="h-8 w-8"
+              size="icon-sm"
               onClick={() => setSettingsOpen(true)}
               aria-label="Open settings"
             >

@@ -4,15 +4,20 @@ import com.lantanagroup.pdex.config.FhirServers;
 import com.lantanagroup.pdex.proxy.PublicAddresses.BlockedAddressException;
 import java.io.IOException;
 import java.net.ConnectException;
+import com.sun.net.httpserver.HttpServer;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.SocketTimeoutException;
 import java.net.URLEncoder;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.List;
 import org.apache.hc.client5.http.ConnectTimeoutException;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.boot.http.client.ClientHttpRequestFactorySettings;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -32,64 +37,39 @@ class FrontendProxyControllerTest {
 	private static final String LISTED = "https://listed.example/fhir";
 
 	@Test
-	void returns404WhenDisabled() throws IOException {
-		assertEquals(404, send(controller(false, true), "GET", null).getStatus());
-		assertEquals(404, send(controller(false, true), "GET", url(LISTED + "/Patient")).getStatus());
-	}
-
-	@Test
-	void returns405ForOtherMethods() throws IOException {
-		for (String method : List.of("OPTIONS", "TRACE")) {
-			MockHttpServletResponse response = send(controller(true, true), method, url(LISTED + "/Patient"));
-			assertEquals(405, response.getStatus(), method);
-			assertEquals("GET, HEAD, POST, PUT, PATCH, DELETE", response.getHeader("Allow"), method);
-		}
-	}
-
-	@Test
-	void returns400ForMissingOrInvalidUrl() throws IOException {
-		for (String query : new String[] {null, "other=1", url("ftp://a.example/x"), "url=%zz"}) {
-			assertEquals(400, send(controller(true, true), "GET", query).getStatus(), query);
-		}
-	}
-
-	@Test
-	void returns403ForUnlistedWhenPassthroughOff() throws IOException {
-		assertEquals(403, send(controller(true, false), "GET", url("https://other.example/fhir/Patient")).getStatus());
-		// The host of a listed server, outside its base path.
-		assertEquals(403, send(controller(true, false), "GET", url("https://listed.example/admin")).getStatus());
-	}
-
-	@Test
-	void rootRelativeEntriesAreNeverListedBases() throws IOException {
+	void rootRelativeEntryWithASpaceDoesNotStopTheStart() throws IOException {
 		// java.net.URI refuses the raw space in "/my fhir", so the controller starts only when it skips each
 		// relative entry before it builds a base URI.
-		FrontendProxyController controller = controller(true, false, "[{\"name\":\"Local\",\"url\":\"/fhir\"},"
-				+ "{\"name\":\"Spaced\",\"url\":\"/my fhir\"},{\"name\":\"Listed\",\"url\":\"" + LISTED + "\"}]");
-		for (String destination : List.of("https://other.example/fhir/Patient", "http://localhost/fhir/Patient",
-				"https://listed.example/admin")) {
-			assertEquals(403, send(controller, "GET", url(destination)).getStatus(), destination);
-		}
+		FrontendProxyController controller = controller(true, false, "[{\"name\":\"Spaced\",\"url\":\"/my fhir\"}]");
+		assertEquals(403, send(controller, "GET", url("http://localhost/my%20fhir/Patient")).getStatus());
 	}
 
-	@Test
-	void everyOwnResponseHasHardeningHeaders() throws IOException {
-		for (MockHttpServletResponse response : ownErrors()) {
-			assertEquals("nosniff", response.getHeader("X-Content-Type-Options"));
-			assertEquals("sandbox", response.getHeader("Content-Security-Policy"));
-		}
+	static Stream<Arguments> ownErrors() {
+		String patient = url(LISTED + "/Patient");
+		return Stream.of(
+				Arguments.of(404, false, true, "GET", patient),
+				Arguments.of(405, true, true, "TRACE", patient),
+				Arguments.of(400, true, true, "GET", null),
+				Arguments.of(400, true, true, "GET", "url=%zz"),
+				Arguments.of(403, true, false, "GET", url("https://other.example/fhir/Patient")),
+				// The host of a listed server, outside its base path.
+				Arguments.of(403, true, false, "GET", url("https://listed.example/admin")));
 	}
 
-	@Test
-	void ownErrorsArePlainTextWithAReason() throws IOException {
-		for (MockHttpServletResponse response : ownErrors()) {
-			String status = String.valueOf(response.getStatus());
-			assertTrue(response.getContentType().startsWith("text/plain"), status);
-			assertFalse(response.getContentAsString().isBlank(), status);
-			// sendError commits the response and records an error message.
-			assertFalse(response.isCommitted(), status);
-			assertNull(response.getErrorMessage(), status);
-		}
+	@ParameterizedTest
+	@MethodSource("ownErrors")
+	void ownErrorIsHardenedPlainText(int status, boolean enabled, boolean passthrough, String method, String query)
+			throws IOException {
+		MockHttpServletResponse response = send(controller(enabled, passthrough), method, query);
+		assertEquals(status, response.getStatus());
+		assertEquals(status == 405 ? "GET, HEAD, POST, PUT, PATCH, DELETE" : null, response.getHeader("Allow"));
+		assertEquals("nosniff", response.getHeader("X-Content-Type-Options"));
+		assertEquals("sandbox", response.getHeader("Content-Security-Policy"));
+		assertTrue(response.getContentType().startsWith("text/plain"));
+		assertFalse(response.getContentAsString().isBlank());
+		// sendError commits the response and records an error message.
+		assertFalse(response.isCommitted());
+		assertNull(response.getErrorMessage());
 	}
 
 	@Test
@@ -103,10 +83,39 @@ class FrontendProxyControllerTest {
 		controller(true, true).proxy(request, response);
 		assertEquals(400, response.getStatus());
 		assertEquals(FrontendProxyController.INCOMPLETE_BODY, response.getContentAsString());
-		assertTrue(response.getContentType().startsWith("text/plain"));
-		assertEquals("nosniff", response.getHeader("X-Content-Type-Options"));
-		assertEquals("sandbox", response.getHeader("Content-Security-Policy"));
-		assertNull(response.getErrorMessage());
+	}
+
+	@Test
+	void refusesBodyThatEndsEarly() throws IOException {
+		HttpServer upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+		// Answers before it reads the body, so a reused connection would put the next request out of step.
+		upstream.createContext("/", exchange -> {
+			exchange.sendResponseHeaders(200, 2);
+			exchange.getResponseBody().write("ok".getBytes(StandardCharsets.UTF_8));
+			exchange.getResponseBody().flush();
+			exchange.close();
+		});
+		upstream.start();
+		try {
+			String base = "http://127.0.0.1:" + upstream.getAddress().getPort() + "/fhir";
+			MockHttpServletRequest request = new MockHttpServletRequest("PUT", "/proxy") {
+				@Override
+				public long getContentLengthLong() {
+					return 100;
+				}
+			};
+			request.setQueryString(url(base + "/Patient/1"));
+			request.setContent("{\"resourceType\":\"Patient\"}".getBytes(StandardCharsets.UTF_8));
+			request.addHeader("Content-Length", "100");
+			MockHttpServletResponse response = new MockHttpServletResponse();
+			FrontendProxyController controller = controller(true, false, "[{\"name\":\"Listed\",\"url\":\"" + base + "\"}]");
+			controller.proxy(request, response);
+			assertEquals(400, response.getStatus());
+			assertEquals(FrontendProxyController.INCOMPLETE_BODY, response.getContentAsString());
+			assertEquals(200, send(controller, "GET", url(base + "/Patient")).getStatus());
+		} finally {
+			upstream.stop(0);
+		}
 	}
 
 	@Test
@@ -118,16 +127,6 @@ class FrontendProxyControllerTest {
 		assertEquals(502, FrontendProxyController.statusFor(failure(new ConnectException("refused"))));
 		assertEquals(502, FrontendProxyController.statusFor(failure(new UnknownHostException("nowhere.example"))));
 		assertEquals(502, FrontendProxyController.statusFor(new IllegalArgumentException("not sent")));
-	}
-
-	private static List<MockHttpServletResponse> ownErrors() throws IOException {
-		List<MockHttpServletResponse> responses = List.of(
-				send(controller(false, true), "GET", url(LISTED + "/Patient")),
-				send(controller(true, true), "TRACE", url(LISTED + "/Patient")),
-				send(controller(true, true), "GET", null),
-				send(controller(true, false), "GET", url("https://other.example/fhir")));
-		assertEquals(List.of(404, 405, 400, 403), responses.stream().map(MockHttpServletResponse::getStatus).toList());
-		return responses;
 	}
 
 	private static FrontendProxyController controller(boolean enabled, boolean passthrough) {

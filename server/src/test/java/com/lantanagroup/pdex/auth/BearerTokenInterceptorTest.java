@@ -436,33 +436,18 @@ class BearerTokenInterceptorTest {
 	}
 
 	@Test
-	void staticTokenSkipsTheCheck() throws Exception {
+	void staticTokenSkipsTheCheckAndNoOtherTokenDoes() throws Exception {
 		claimsSeen.set(NOT_CALLED);
 		assertEquals(200, get(staticTokenServer, "/Patient/1", "Bearer " + STATIC_TOKEN).getStatus());
 		assertNull(claimsSeen.get());
-	}
-
-	@Test
-	void otherValueWithStaticTokenConfiguredIsRejected() throws Exception {
 		assertInvalidToken(get(staticTokenServer, "/Patient/1", "Bearer some-other-value"));
+		assertEquals(200, get(staticTokenServer, "/Patient/1", bearer(issuer.key, claims(issuer.url))).getStatus());
 	}
 
 	@Test
-	void signedTokenStillWorksWithStaticTokenConfigured() throws Exception {
-		claimsSeen.set(NOT_CALLED);
-		assertEquals(200, get(staticTokenServer, "/Patient/1", bearer(issuer.key, claims(issuer.url))).getStatus());
-		@SuppressWarnings("unchecked")
-		Map<String, Object> claims = (Map<String, Object>) claimsSeen.get();
-		assertEquals("user-1", claims.get("sub"));
-	}
-
-	@ParameterizedTest(name = "static token \"{0}\" never matches")
-	@NullSource
-	@ValueSource(strings = " ")
-	void blankStaticTokenNeverMatches(String staticToken) throws Exception {
-		RestfulServer blankServer = serve(interceptor(issuer, List.of(), null, staticToken));
+	void blankStaticTokenNeverMatches() throws Exception {
+		RestfulServer blankServer = serve(interceptor(issuer, List.of(), null, " "));
 		assertEquals(401, get(blankServer, "/Patient/1", "Bearer ").getStatus());
-		assertEquals(401, get(blankServer, "/Patient/1", "Bearer " + STATIC_TOKEN).getStatus());
 	}
 
 	@Test

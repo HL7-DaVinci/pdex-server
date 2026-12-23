@@ -1,6 +1,8 @@
 import { Link } from "@tanstack/react-router";
 import type { ExplanationOfBenefitTotal, Reference } from "fhir/r4";
 import { ClinicalTable } from "@/components/clinical-table";
+import { Detail, DetailList } from "@/components/detail-list";
+import { LoadingLine } from "@/components/loading-line";
 import { QueryError } from "@/components/query-error";
 import { Badge } from "@/components/ui/badge";
 import { usePriorAuthorization } from "@/hooks/use-member-api";
@@ -13,6 +15,7 @@ import {
   denialReasons,
   itemDecision,
   itemDecisionCode,
+  NOT_PROVIDED,
   priorAuthStatus,
   referenceParts,
   reviewCodeOf,
@@ -22,28 +25,12 @@ import {
 import { ResourceRef } from "./fhir-details";
 import { ReferenceName } from "./record-source";
 
-const NOT_PROVIDED = "Not provided";
 const PDEX = "http://hl7.org/fhir/us/davinci-pdex/StructureDefinition";
 
 function utilization(total: ExplanationOfBenefitTotal) {
   return total.extension?.find(
     (e) => e.url === `${PDEX}/PriorAuthorizationUtilization`,
   )?.valueQuantity?.value;
-}
-
-function Field({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="flex gap-2">
-      <dt className="w-40 shrink-0 text-muted-foreground">{label}</dt>
-      <dd>{children}</dd>
-    </div>
-  );
 }
 
 function Block({
@@ -55,7 +42,7 @@ function Block({
 }) {
   return (
     <section className="space-y-2">
-      <h3 className="text-sm font-semibold">{title}</h3>
+      <h3>{title}</h3>
       {children}
     </section>
   );
@@ -70,9 +57,9 @@ function PartyField({
 }) {
   if (!reference) return null;
   return (
-    <Field label={label}>
+    <Detail label={label}>
       <ReferenceName reference={reference} />
-    </Field>
+    </Detail>
   );
 }
 
@@ -80,11 +67,7 @@ export function PriorAuthDetail({ id }: { id: string }) {
   const { data: eob, isLoading, isError, error } = usePriorAuthorization(id);
 
   if (isLoading) {
-    return (
-      <p role="status" className="p-6 text-sm">
-        Loading
-      </p>
-    );
+    return <LoadingLine className="p-6" />;
   }
 
   if (isError || !eob) {
@@ -127,7 +110,7 @@ export function PriorAuthDetail({ id }: { id: string }) {
     <div className="p-6 space-y-6">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <h2 className="text-base font-semibold">Prior authorization</h2>
+          <h2>Prior authorization</h2>
           <ResourceRef resource={eob} />
         </div>
         <Link
@@ -145,12 +128,26 @@ export function PriorAuthDetail({ id }: { id: string }) {
             <span className="text-muted-foreground">{status.payerText}</span>
           )}
         </div>
-        <dl className="space-y-1 text-sm">
-          {eob.use && <Field label="use">{eob.use}</Field>}
-          {eob.status && <Field label="status">{eob.status}</Field>}
-          {eob.outcome && <Field label="outcome">{eob.outcome}</Field>}
-          {reviewCode && <Field label="review action code">{reviewCode}</Field>}
-        </dl>
+        <DetailList>
+          {eob.use && (
+            <Detail label="use" mono>
+              {eob.use}
+            </Detail>
+          )}
+          {eob.status && (
+            <Detail label="status" mono>
+              {eob.status}
+            </Detail>
+          )}
+          {eob.outcome && (
+            <Detail label="outcome" mono>
+              {eob.outcome}
+            </Detail>
+          )}
+          {reviewCode && (
+            <Detail label="review action code">{reviewCode}</Detail>
+          )}
+        </DetailList>
       </Block>
 
       {number && (
@@ -160,22 +157,22 @@ export function PriorAuthDetail({ id }: { id: string }) {
       )}
 
       <Block title="Dates">
-        <dl className="space-y-1 text-sm">
-          <Field label="Requested">{formatClinicalDate(eob.created)}</Field>
-          <Field label="Decided">
+        <DetailList>
+          <Detail label="Requested">{formatClinicalDate(eob.created)}</Detail>
+          <Detail label="Decided">
             {formatClinicalDate(decisionDate(eob)) || NOT_PROVIDED}
-          </Field>
-          <Field label="Valid from">
+          </Detail>
+          <Detail label="Valid from">
             {formatClinicalDate(period?.start) || NOT_PROVIDED}
-          </Field>
-          <Field label="Valid to">
+          </Detail>
+          <Detail label="Valid to">
             {formatClinicalDate(period?.end) || NOT_PROVIDED}
-          </Field>
-        </dl>
+          </Detail>
+        </DetailList>
       </Block>
 
       <Block title="Parties">
-        <dl className="space-y-1 text-sm">
+        <DetailList>
           <PartyField label="Patient" reference={eob.patient} />
           <PartyField label="Health plan" reference={eob.insurer} />
           <PartyField label="Requesting provider" reference={eob.provider} />
@@ -194,7 +191,7 @@ export function PriorAuthDetail({ id }: { id: string }) {
               reference={entry.coverage}
             />
           ))}
-        </dl>
+        </DetailList>
       </Block>
 
       <Block title="Items">

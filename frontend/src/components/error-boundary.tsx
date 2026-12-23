@@ -6,7 +6,6 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 interface ErrorBoundaryProps {
   children: ReactNode;
   fallback?: ReactNode;
-  onReset?: () => void;
 }
 
 interface ErrorBoundaryState {
@@ -33,7 +32,6 @@ export class ErrorBoundary extends Component<
 
   handleReset = (): void => {
     this.setState({ hasError: false, error: null });
-    this.props.onReset?.();
   };
 
   render(): ReactNode {
@@ -45,7 +43,7 @@ export class ErrorBoundary extends Component<
       return (
         <Card className="m-4">
           <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-destructive">
+            <CardTitle className="flex items-center gap-2 text-destructive-text">
               <AlertCircle className="h-5 w-5" />
               Something went wrong
             </CardTitle>

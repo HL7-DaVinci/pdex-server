@@ -1,12 +1,10 @@
 import { queryOptions, skipToken, useQuery } from "@tanstack/react-query";
 import type { FhirResource } from "fhir/r4";
 import { ClinicalTable } from "@/components/clinical-table";
-import { JsonButton } from "@/components/member/fhir-details";
+import { JsonButton, NO_RESOURCE_TYPE } from "@/components/member/fhir-details";
 import { QueryError } from "@/components/query-error";
 import { fhirRequest } from "@/hooks/use-fhir-api";
 import { parseNdjson } from "@/lib/async-job";
-
-const NO_RESOURCE_TYPE = "(no resourceType)";
 
 /** The query of an ndjson file of an async job. With no `url` nothing is read. */
 export const ndjsonFileOptions = (url: string | undefined) =>
@@ -29,6 +27,15 @@ export const ndjsonFileOptions = (url: string | undefined) =>
 export const useNdjsonFile = (url: string | undefined) =>
   useQuery(ndjsonFileOptions(url));
 
+export function BadLines({ lines }: { lines: number[] }) {
+  if (lines.length === 0) return null;
+  return (
+    <p className="text-sm text-destructive-text">
+      {`Lines that are not a JSON object: ${lines.join(", ")}`}
+    </p>
+  );
+}
+
 /** One row for each line of an ndjson file of an async job. */
 export function NdjsonFile({ url }: { url: string }) {
   const query = useNdjsonFile(url);
@@ -39,11 +46,7 @@ export function NdjsonFile({ url }: { url: string }) {
     <div className="space-y-2">
       <p className="font-mono text-xs break-all">{`GET ${url}`}</p>
       <QueryError error={query.error} />
-      {badLines.length > 0 && (
-        <p className="text-sm text-destructive">
-          {`Lines that are not a JSON object: ${badLines.join(", ")}`}
-        </p>
-      )}
+      <BadLines lines={badLines} />
       <ClinicalTable
         columns={[
           {
@@ -63,7 +66,7 @@ export function NdjsonFile({ url }: { url: string }) {
         data={resources}
         keyExtractor={(_, index) => index}
         loading={query.isLoading}
-        emptyMessage="No resources in the file"
+        emptyMessage="No resources in the file."
       />
     </div>
   );

@@ -6,7 +6,7 @@ import {
   npiFromIdentifier,
   requesterOptions,
 } from "@/lib/b2b-token";
-import { getPeople } from "@/lib/sign-in";
+import { peopleQuery } from "@/lib/sign-in";
 
 export interface MatchRequester {
   /** True until the values below are settled. */
@@ -35,8 +35,7 @@ export function useMatchRequester(serverUrl: string): MatchRequester {
     server === "/fhir" &&
     window.APP_CONFIG?.login?.people === true;
   const people = useQuery({
-    queryKey: ["auth", "people"],
-    queryFn: getPeople,
+    ...peopleQuery,
     enabled: needPeople,
   });
   const loading = statusLoading || (needPeople && people.isPending);

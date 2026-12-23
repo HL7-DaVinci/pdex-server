@@ -30,6 +30,7 @@ class SmartScopeTest {
 		assertEquals(
 				List.of(new SmartScope("system", "Patient", "r"), new SmartScope("system", "Observation", "s")),
 				SmartScope.parse(List.of("system/Patient.r", "system/Observation.s")));
+		assertEquals(List.of(new SmartScope("patient", "*", "rs")), SmartScope.parse("openid launch/patient patient/*.rs"));
 		assertEquals(List.of(), SmartScope.parse(null));
 		assertEquals(List.of(), SmartScope.parse(42));
 	}

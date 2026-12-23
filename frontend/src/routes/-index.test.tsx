@@ -85,14 +85,17 @@ describe("start route", () => {
     expect(await screen.findByText("Navigate to /payer")).toBeInTheDocument();
   });
 
-  it("shows the patient list when signed in with no patient", async () => {
+  it("sends no Patient search and does not redirect when signed in with no patient", async () => {
     status = { offered: true, signedIn: true };
     renderStartPage();
 
     expect(
-      await screen.findByRole("heading", { name: "Patient Search" }),
+      await screen.findByText(/names no patient, provider or payer/),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Scenario" })).toBeNull();
+    expect(screen.queryByText(/Navigate to/)).toBeNull();
+    for (const [url] of vi.mocked(fetch).mock.calls) {
+      expect(String(url)).not.toContain("Patient");
+    }
   });
 
   it("shows the scenarios on a server that needs no sign-in", async () => {
@@ -114,9 +117,6 @@ describe("start route", () => {
     expect(
       await screen.findByText("This server has no Patient resources."),
     ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("heading", { name: "Patient Search" }),
-    ).toBeNull();
   });
 
   it("shows the scenarios with the patient select on the server of this app when it needs no sign-in", async () => {

@@ -54,7 +54,7 @@ export function JobList({
   const showKind = new Set(jobs.map((job) => job.kind)).size > 1;
   return (
     <div className="space-y-3">
-      <h3 className="text-sm font-semibold">Submissions</h3>
+      <h3>Submissions</h3>
       <div className="space-y-1">
         {newestFirst(jobs).map((job) => (
           <JobLine

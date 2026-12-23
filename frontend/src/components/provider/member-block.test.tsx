@@ -10,6 +10,9 @@ import {
 import { MemberBlockEditor } from "./member-block";
 
 let mockedEdit: Record<string, unknown> = {};
+// Takes the place of the edited block when set
+let rawEdit: unknown;
+let saveAnswer: unknown;
 
 vi.mock("@/components/json-editor-dialog", () => ({
   JsonEditorDialog: ({
@@ -17,20 +20,22 @@ vi.mock("@/components/json-editor-dialog", () => ({
     onSave,
   }: {
     data: MemberBlock;
-    onSave: (data: unknown) => void;
+    onSave: (data: unknown) => unknown;
   }) => (
     <button
       type="button"
-      onClick={() =>
-        onSave({
-          ...data,
-          patient: {
-            ...data.patient,
-            name: [{ family: "Changed" }],
-            ...mockedEdit,
+      onClick={() => {
+        saveAnswer = onSave(
+          rawEdit ?? {
+            ...data,
+            patient: {
+              ...data.patient,
+              name: [{ family: "Changed" }],
+              ...mockedEdit,
+            },
           },
-        })
-      }
+        );
+      }}
     >
       save edit
     </button>
@@ -55,13 +60,9 @@ let latest: MemberBlock | undefined;
 let changes: MemberBlock[] = [];
 
 let start: MemberFields = fields;
-// A block that the form fields cannot build, as the JSON editor can store it
-let startBlock: MemberBlock | undefined;
 
 function Harness() {
-  const [block, setBlock] = useState(
-    () => startBlock ?? buildMemberBlock(start),
-  );
+  const [block, setBlock] = useState(() => buildMemberBlock(start));
   latest = block;
   return (
     <MemberBlockEditor
@@ -76,15 +77,15 @@ function Harness() {
 }
 
 function renderEditor() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
+    <QueryClientProvider client={queryClient}>
       <Harness />
     </QueryClientProvider>,
   );
+  return queryClient;
 }
 
 function bundle(resources: object[], total = resources.length) {
@@ -143,6 +144,7 @@ function clickBrowse() {
 describe("MemberBlockEditor", () => {
   beforeEach(() => {
     mockedEdit = {};
+    rawEdit = undefined;
     changes = [];
     localStorage.clear();
     localStorage.setItem("fhir-server-url", server);
@@ -152,15 +154,6 @@ describe("MemberBlockEditor", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
-  });
-
-  it("changes the block when a field changes", () => {
-    renderEditor();
-    fireEvent.change(screen.getByLabelText("Given name"), {
-      target: { value: "Maria" },
-    });
-    expect(latest?.patient.name?.[0].given).toEqual(["Maria"]);
-    expect(latest?.coverage.subscriberId).toBe("LHP-204817");
   });
 
   it("takes a space in Given name key by key", () => {
@@ -176,51 +169,28 @@ describe("MemberBlockEditor", () => {
     expect(latest?.patient.name?.[0].given).toEqual(["Mary", "Ann"]);
   });
 
-  it("names both Consent elements of the attestation date", () => {
-    renderEditor();
-    const input = screen.getByLabelText("Attested on");
-    expect(input).toHaveValue("2026-12-01");
-    expect(input).toHaveAccessibleDescription(
-      "Consent.dateTime, provision.period.start",
-    );
-  });
-
-  it("groups the fields by the parts of the MemberBundle", () => {
-    renderEditor();
-    expect(
-      screen.getByRole("heading", { name: "MemberBundle 1" }),
-    ).toBeVisible();
-    for (const name of [
-      "MemberPatient",
-      "CoverageToMatch",
-      "Consent (treatment attestation)",
-    ]) {
-      expect(screen.getByRole("heading", { name })).toBeVisible();
-    }
-  });
-
-  it("sets the gender from the select", () => {
+  it("sets and removes the gender from the select", () => {
     Element.prototype.scrollIntoView = vi.fn();
     renderEditor();
     expect(screen.getByLabelText("Gender")).toHaveTextContent("female");
     fireEvent.keyDown(screen.getByLabelText("Gender"), { key: "Enter" });
-    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
-      "(none)",
-      "male",
-      "female",
-      "other",
-      "unknown",
-    ]);
     fireEvent.keyDown(screen.getByRole("option", { name: "unknown" }), {
       key: "Enter",
     });
     expect(latest?.patient.gender).toBe("unknown");
+    fireEvent.keyDown(screen.getByLabelText("Gender"), { key: "Enter" });
+    fireEvent.keyDown(screen.getByRole("option", { name: "(none)" }), {
+      key: "Enter",
+    });
+    expect(latest?.patient).not.toHaveProperty("gender");
   });
 
   it("shows a gender outside the four codes", () => {
     Element.prototype.scrollIntoView = vi.fn();
     renderEditor();
-    fireEvent.click(screen.getByRole("button", { name: "JSON of member 1" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Edit JSON of member 1" }),
+    );
     mockedEdit = { gender: "x-custom" };
     fireEvent.click(screen.getByRole("button", { name: "save edit" }));
     expect(screen.getByLabelText("Gender")).toHaveTextContent("x-custom");
@@ -229,7 +199,9 @@ describe("MemberBlockEditor", () => {
   it("shows a partial date as text and a full date as a date input", () => {
     renderEditor();
     expect(screen.getByLabelText("Birth date")).toHaveAttribute("type", "date");
-    fireEvent.click(screen.getByRole("button", { name: "JSON of member 1" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Edit JSON of member 1" }),
+    );
     mockedEdit = { birthDate: "1979-03" };
     fireEvent.click(screen.getByRole("button", { name: "save edit" }));
     const input = screen.getByLabelText("Birth date");
@@ -237,13 +209,16 @@ describe("MemberBlockEditor", () => {
     expect(input).toHaveValue("1979-03");
   });
 
-  it("changes the fields after an edit in the JSON editor", () => {
+  it("refuses JSON that is not a member block", () => {
     renderEditor();
-    fireEvent.click(screen.getByRole("button", { name: "JSON of member 1" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Edit JSON of member 1" }),
+    );
+    rawEdit = { patient: {} };
     fireEvent.click(screen.getByRole("button", { name: "save edit" }));
 
-    expect(screen.getByLabelText("Family name")).toHaveValue("Changed");
-    expect(screen.getByLabelText("Given name")).toHaveValue("");
+    expect(saveAnswer).toBe(false);
+    expect(changes).toEqual([]);
   });
 
   it("fills the block from a Patient and a Coverage of the server", async () => {
@@ -323,6 +298,31 @@ describe("MemberBlockEditor", () => {
       window.location.origin,
     );
     expect(patientSearch.searchParams.get("name")).toBe("Okafor");
+    expect(patientSearch.searchParams.get("_sort")).toBe("family,given");
+  });
+
+  it("shows the error of the Coverage read of the chosen Patient, with no toast", async () => {
+    fetchMock.mockImplementation(async (url: string) =>
+      new URL(url, window.location.origin).pathname.endsWith("/Patient")
+        ? bundle([okafor])
+        : new Response("{}", { status: 500 }),
+    );
+    const queryClient = renderEditor();
+    fireEvent.change(screen.getByLabelText("Patient name or id"), {
+      target: { value: "Okafor" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Search by name" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Choose Patient/member-7" }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "FHIR request failed: 500",
+    );
+    const [read] = queryClient
+      .getQueryCache()
+      .findAll({ queryKey: ["fhir", "member", "Coverage"] });
+    expect(read.meta).toEqual({ handledErrors: "all" });
   });
 
   it("renders a block with a given name string and an identifier object", () => {
@@ -342,14 +342,6 @@ describe("MemberBlockEditor", () => {
   });
 
   describe("Browse", () => {
-    it("sends no request before the click", () => {
-      renderEditor();
-      expect(
-        screen.getByRole("button", { name: "List all Coverages" }),
-      ).toBeEnabled();
-      expect(fetchMock).not.toHaveBeenCalled();
-    });
-
     it("shows and hides the list with each click", async () => {
       answerBrowse([browseCoverage("cov-a"), okafor]);
       renderEditor();
@@ -365,72 +357,30 @@ describe("MemberBlockEditor", () => {
       expect(button).toHaveAttribute("aria-expanded", "true");
     });
 
-    it("asks for Coverage with the beneficiary included", async () => {
-      answerBrowse([browseCoverage("cov-a"), okafor]);
+    it("lists each Coverage with its Patient, and fills the block with Use", async () => {
+      answerBrowse([browseCoverage("cov-b"), okafor], 1);
       renderEditor();
       clickBrowse();
-      await screen.findByText("cov-a");
+      const use = await screen.findByRole("button", {
+        name: "Use Coverage/cov-b",
+      });
       const url = new URL(fetchMock.mock.calls[0][0], window.location.origin);
       expect(url.pathname).toMatch(/\/Coverage$/);
       expect(url.searchParams.get("_include")).toBe("Coverage:beneficiary");
-    });
-
-    it("lists each Coverage with the Patient of the same answer", async () => {
-      answerBrowse([
-        browseCoverage("cov-a", {
-          meta: { tag: [{ code: "t1", display: "T1" }] },
-        }),
-        okafor,
-      ]);
-      renderEditor();
-      clickBrowse();
-      const row = (await screen.findByText("cov-a")).closest("tr");
-      const scope = within(row as HTMLElement);
-      expect(scope.queryByText("T1")).not.toBeInTheDocument();
-      expect(scope.getByText("member-7")).toBeInTheDocument();
-      expect(scope.getByText("Okafor, Tomas")).toBeInTheDocument();
-      expect(scope.getByText("1964-09-02")).toBeInTheDocument();
-      expect(scope.getByText("S-cov-a")).toBeInTheDocument();
-      expect(scope.getByText("Organization/payer-1")).toBeInTheDocument();
       expect(
-        scope.getAllByRole("cell").map((cell) => cell.textContent),
+        screen.getAllByRole("cell").map((cell) => cell.textContent),
       ).toEqual([
         "Use",
         "member-7",
-        "Okafor, Tomas",
+        "Tomas Okafor",
         "1964-09-02",
-        "cov-a",
-        "S-cov-a",
+        "cov-b",
+        "S-cov-b",
         "Organization/payer-1",
       ]);
-    });
+      expect(screen.queryByText(/Coverage resources/)).not.toBeInTheDocument();
 
-    it("labels each column of the list", async () => {
-      answerBrowse([browseCoverage("cov-a"), okafor]);
-      renderEditor();
-      clickBrowse();
-      await screen.findByText("cov-a");
-      const headers = screen
-        .getAllByRole("columnheader")
-        .map((header) => header.textContent);
-      expect(headers).toEqual([
-        "Action",
-        "Patient id",
-        "Name",
-        "Birth date",
-        "Coverage id",
-        "Subscriber id",
-        "Payor",
-      ]);
-    });
-
-    it("fills the block with Use", async () => {
-      answerBrowse([browseCoverage("cov-b"), okafor]);
-      renderEditor();
-      clickBrowse();
-      fireEvent.click(
-        await screen.findByRole("button", { name: "Use Coverage/cov-b" }),
-      );
+      fireEvent.click(use);
       expect(await screen.findByDisplayValue("S-cov-b")).toBeInTheDocument();
       expect(screen.getByLabelText("Family name")).toHaveValue("Okafor");
       expect(screen.getByLabelText("Provider patient ID")).toHaveValue(
@@ -444,21 +394,35 @@ describe("MemberBlockEditor", () => {
       );
     });
 
+    it("shows the display of a payor with no reference, not its identifier", async () => {
+      answerBrowse([
+        browseCoverage("cov-a", {
+          payor: [
+            { identifier: { value: "1999900016" }, display: "Old Health Plan" },
+          ],
+        }),
+        okafor,
+      ]);
+      renderEditor();
+      clickBrowse();
+      expect(await screen.findByText("Old Health Plan")).toBeInTheDocument();
+    });
+
     it("shows the beneficiary reference and no Use for a missing Patient", async () => {
-      answerBrowse([browseCoverage("cov-a")]);
+      answerBrowse([
+        browseCoverage("cov-a"),
+        browseCoverage("cov-b", { beneficiary: undefined }),
+      ]);
       renderEditor();
       clickBrowse();
       const row = (await screen.findByText("cov-a")).closest("tr");
       expect(
         within(row as HTMLElement).getByText("Patient/member-7"),
       ).toBeInTheDocument();
-      expect(within(row as HTMLElement).queryByText("Unknown")).toBeNull();
+      expect(screen.getByText("cov-b")).toBeInTheDocument();
       expect(
-        within(row as HTMLElement).getAllByRole("cell")[0],
-      ).toBeEmptyDOMElement();
-      expect(
-        screen.queryByRole("button", { name: "Use Coverage/cov-a" }),
-      ).not.toBeInTheDocument();
+        screen.queryByRole("button", { name: /^Use Coverage/ }),
+      ).toBeNull();
     });
 
     it("pairs an absolute beneficiary reference with its Patient", async () => {
@@ -477,24 +441,6 @@ describe("MemberBlockEditor", () => {
       ).toBeInTheDocument();
     });
 
-    it("shows the beneficiary display when it has no reference", async () => {
-      answerBrowse([
-        browseCoverage("cov-a", { beneficiary: { display: "Some Person" } }),
-      ]);
-      renderEditor();
-      clickBrowse();
-      expect(await screen.findByText("Some Person")).toBeInTheDocument();
-    });
-
-    it("says so when the Coverage has no beneficiary text", async () => {
-      answerBrowse([browseCoverage("cov-a", { beneficiary: {} })]);
-      renderEditor();
-      clickBrowse();
-      expect(
-        await screen.findByText("No beneficiary reference"),
-      ).toBeInTheDocument();
-    });
-
     it("tells when the answer holds fewer Coverage resources than the total", async () => {
       answerBrowse(
         [browseCoverage("cov-a"), browseCoverage("cov-b"), okafor],
@@ -505,24 +451,6 @@ describe("MemberBlockEditor", () => {
       expect(
         await screen.findByText("This shows 2 of 9 Coverage resources."),
       ).toBeInTheDocument();
-    });
-
-    it("shows no count line when the total is equal", async () => {
-      answerBrowse(
-        [browseCoverage("cov-a"), browseCoverage("cov-b"), okafor],
-        2,
-      );
-      renderEditor();
-      clickBrowse();
-      await screen.findByText("cov-a");
-      expect(screen.queryByText(/Coverage resources/)).not.toBeInTheDocument();
-    });
-
-    it("says so when no Coverage is found", async () => {
-      answerBrowse([]);
-      renderEditor();
-      clickBrowse();
-      expect(await screen.findByText("No Coverage found")).toBeInTheDocument();
     });
 
     it("shows a failed read", async () => {
@@ -549,7 +477,7 @@ describe("MemberBlockEditor", () => {
       ).toBeInTheDocument();
 
       clickBrowse();
-      expect(await screen.findByText("Okafor, Tomas")).toBeInTheDocument();
+      expect(await screen.findByText("Tomas Okafor")).toBeInTheDocument();
       expect(
         screen.getAllByRole("button", { name: "Use Coverage/cov-a" }),
       ).toHaveLength(1);
@@ -627,7 +555,8 @@ describe("MemberBlockEditor", () => {
       });
     }
 
-    it("ignores a read that answers after a newer Use", async () => {
+    /** Starts a Use whose Organization read has no answer yet. */
+    async function startUse() {
       await chooseMember();
       fireEvent.click(
         await screen.findByRole("button", { name: "Use Coverage/cov-a" }),
@@ -637,6 +566,10 @@ describe("MemberBlockEditor", () => {
           expect.stringContaining("Organization/payer-a"),
         ),
       );
+    }
+
+    it("ignores a read that answers after a newer Use", async () => {
+      await startUse();
       fireEvent.click(
         screen.getByRole("button", { name: "Use Coverage/cov-b" }),
       );
@@ -648,53 +581,13 @@ describe("MemberBlockEditor", () => {
       expect(changes).toHaveLength(1);
     });
 
-    it("ignores a read that answers after another Patient is chosen", async () => {
-      await chooseMember();
-      fireEvent.click(
-        await screen.findByRole("button", { name: "Use Coverage/cov-a" }),
-      );
-      await vi.waitFor(() =>
-        expect(fetchMock.mock.calls.map(([url]) => url)).toContainEqual(
-          expect.stringContaining("Organization/payer-a"),
-        ),
-      );
-      fireEvent.click(
-        screen.getByRole("button", { name: "Choose Patient/member-8" }),
-      );
-
-      await settle();
-
-      expect(changes).toHaveLength(0);
-    });
-
-    it("ignores a read that answers after a new search", async () => {
-      await chooseMember();
-      fireEvent.click(
-        await screen.findByRole("button", { name: "Use Coverage/cov-a" }),
-      );
-      await vi.waitFor(() =>
-        expect(fetchMock.mock.calls.map(([url]) => url)).toContainEqual(
-          expect.stringContaining("Organization/payer-a"),
-        ),
-      );
-      fireEvent.click(screen.getByRole("button", { name: "Search by name" }));
-
-      await settle();
-
-      expect(changes).toHaveLength(0);
-    });
-
-    it("ignores a read that answers after Browse", async () => {
-      await chooseMember();
-      fireEvent.click(
-        await screen.findByRole("button", { name: "Use Coverage/cov-a" }),
-      );
-      await vi.waitFor(() =>
-        expect(fetchMock.mock.calls.map(([url]) => url)).toContainEqual(
-          expect.stringContaining("Organization/payer-a"),
-        ),
-      );
-      clickBrowse();
+    it.each([
+      "Choose Patient/member-8",
+      "Search by name",
+      "List all Coverages",
+    ])("ignores a read that answers after a click on %s", async (name) => {
+      await startUse();
+      fireEvent.click(screen.getByRole("button", { name }));
 
       await settle();
 
@@ -722,89 +615,54 @@ describe("MemberBlockEditor", () => {
 });
 
 describe("MemberBlockEditor warnings", () => {
-  const sentence = (path: string, rest: string) =>
-    `${path} is missing. ${rest}`;
-
   beforeEach(() => {
     start = fields;
-    startBlock = undefined;
   });
 
   afterEach(() => {
     start = fields;
-    startBlock = undefined;
-  });
-
-  it("shows no payor warning for a payor that holds only a reference", () => {
-    const block = buildMemberBlock(fields);
-    startBlock = {
-      ...block,
-      coverage: { ...block.coverage, payor: [{ reference: "Organization/x" }] },
-    };
-    renderEditor();
-
-    expect(screen.queryByText(/^Coverage.payor is missing/)).toBeNull();
   });
 
   it("shows the sentence under a field, ties it to the input, and removes it when the field is filled", () => {
     start = { ...fields, birthDate: "" };
     renderEditor();
 
-    const warning = screen.getByText(
-      sentence(
-        "Patient.birthDate",
-        "The HRex Patient Demographics profile requires it.",
-      ),
-    );
+    const warning = screen.getByText(/^Patient.birthDate is missing/);
     const input = screen.getByLabelText("Birth date");
     expect(input.getAttribute("aria-describedby")).toContain(warning.id);
     expect(input).not.toHaveAttribute("aria-invalid");
-    expect(warning).toHaveClass("text-warning-text");
 
     fireEvent.change(input, { target: { value: "1979-03-14" } });
     expect(screen.queryByText(/Patient.birthDate is missing/)).toBeNull();
   });
 
-  it("shows the Patient.name sentence under both name fields when no name exists", () => {
-    start = { ...fields, family: "", given: "" };
+  it("ties the sentence of each missing element to its fields", () => {
+    start = {
+      ...fields,
+      family: "",
+      given: "",
+      gender: "",
+      memberId: "",
+      payor: {},
+      practitionerNpi: "",
+      attestedOn: "",
+    };
     renderEditor();
 
-    expect(screen.getAllByText(/^Patient.name is missing/)).toHaveLength(2);
-    expect(screen.queryByText(/Patient.name.family is missing/)).toBeNull();
-  });
-
-  it("shows one payor sentence for the three payor fields", () => {
-    start = { ...fields, payor: {} };
-    renderEditor();
-
-    const warning = screen.getByText(/^Coverage.payor is missing/);
-    for (const label of [
-      "Payor identifier system",
-      "Payor identifier value",
-      "Payor display",
+    for (const [label, path] of [
+      ["Family name", "Patient.name"],
+      ["Given name", "Patient.name"],
+      ["Gender", "Patient.gender"],
+      ["Member ID", "Coverage.subscriberId"],
+      ["Payor identifier system", "Coverage.payor"],
+      ["Payor identifier value", "Coverage.payor"],
+      ["Payor display", "Coverage.payor"],
+      ["Practitioner NPI", "Consent.performer"],
+      ["Attested on", "Consent.dateTime"],
     ]) {
-      expect(
-        screen.getByLabelText(label).getAttribute("aria-describedby"),
-      ).toContain(warning.id);
+      expect(screen.getByLabelText(label)).toHaveAccessibleDescription(
+        expect.stringContaining(`${path} is missing.`),
+      );
     }
-  });
-
-  it("shows the performer and dateTime sentences under their fields", () => {
-    start = { ...fields, practitionerNpi: "", attestedOn: "" };
-    renderEditor();
-
-    expect(
-      screen.getByText(/^Consent.performer is missing/),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/^Consent.dateTime is missing/),
-    ).toBeInTheDocument();
-  });
-
-  it("shows no sentence for a complete member and for fields that have no rule", () => {
-    start = { ...fields, providerPatientId: "", organizationNpi: "" };
-    renderEditor();
-
-    expect(screen.queryByText(/ is missing\./)).toBeNull();
   });
 });

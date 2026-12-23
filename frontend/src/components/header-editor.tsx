@@ -71,14 +71,14 @@ export function HeaderEditor({ headers, onChange }: HeaderEditorProps) {
             placeholder="X-Api-Key"
             value={header.name}
             onChange={(e) => updateRow(index, { name: e.target.value })}
-            className="h-8 text-xs flex-1"
+            className="h-8 flex-1"
           />
           <Input
             aria-label={`Header ${index + 1} value`}
             placeholder="value"
             value={header.value}
             onChange={(e) => updateRow(index, { value: e.target.value })}
-            className="h-8 text-xs flex-1"
+            className="h-8 flex-1"
           />
           <Button
             variant="ghost"
@@ -98,7 +98,7 @@ export function HeaderEditor({ headers, onChange }: HeaderEditorProps) {
         <Plus className="h-3.5 w-3.5" />
         Add header
       </Button>
-      {error && <p className="text-xs text-destructive">{error}</p>}
+      {error && <p className="text-xs text-destructive-text">{error}</p>}
     </div>
   );
 }

@@ -4,6 +4,7 @@ import type { Bundle, Consent } from "fhir/r4";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildProviderConsent } from "@/lib/member-record";
+import { usePatient } from "./use-clinical-api";
 import {
   useConsents,
   useCreateConsent,
@@ -52,6 +53,30 @@ describe("member requests", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it.each<[string, () => unknown, "all" | undefined]>([
+    ["usePatient", () => usePatient("1"), undefined],
+    [
+      "usePatient with a meta",
+      () => usePatient("1", { handledErrors: "all" }),
+      "all",
+    ],
+    ["usePriorAuthorization", () => usePriorAuthorization("1"), "all"],
+    ["useConsents", () => useConsents("1"), "all"],
+    ["useMemberCoverages", () => useMemberCoverages("1"), undefined],
+    [
+      "useMemberCoverages with a meta",
+      () => useMemberCoverages("1", { handledErrors: "all" }),
+      "all",
+    ],
+  ])("gives the meta of %s to the query", (_name, useHook, handledErrors) => {
+    fetchMock.mockImplementation(async () => json(bundle([])));
+    const { queryClient, wrapper } = wrapperWithClient();
+    renderHook(useHook, { wrapper });
+    expect(queryClient.getQueryCache().getAll()[0].meta?.handledErrors).toBe(
+      handledErrors,
+    );
   });
 
   describe("usePriorAuthorization", () => {
@@ -162,6 +187,25 @@ describe("member requests", () => {
       });
       expect(result.current).toBe(reference);
       expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("shows the reference of a Practitioner with no name", async () => {
+      fetchMock.mockResolvedValue(
+        json({ resourceType: "Practitioner", id: "3" }),
+      );
+      const { wrapper, queryClient } = wrapperWithClient();
+
+      const { result } = renderHook(
+        () => useReferenceName({ reference: "Practitioner/3" }),
+        { wrapper },
+      );
+
+      await waitFor(() =>
+        expect(queryClient.getQueryCache().getAll()[0]?.state.status).toBe(
+          "success",
+        ),
+      );
+      expect(result.current).toBe("Practitioner/3");
     });
 
     it("reads the resource without the version part", async () => {
@@ -307,12 +351,15 @@ describe("member requests", () => {
       );
     });
 
-    it("gives the first name of a Practitioner as text", async () => {
+    it("gives the official name of a Practitioner as text", async () => {
       fetchMock.mockResolvedValue(
         json({
           resourceType: "Practitioner",
           id: "2",
-          name: [{ given: ["Ann"], family: "Lee" }],
+          name: [
+            { use: "nickname", text: "Annie" },
+            { use: "official", given: ["Ann"], family: "Lee" },
+          ],
         }),
       );
       const { wrapper } = wrapperWithClient();

@@ -2,14 +2,15 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import type { Group } from "fhir/r4";
 import { Search } from "lucide-react";
 import { useMemo, useState } from "react";
-import { ClinicalTable } from "@/components/clinical-table";
+import { Count } from "@/components/count";
+import { Field } from "@/components/field";
+import { PagedTable } from "@/components/paged-table";
 import { QueryError } from "@/components/query-error";
-import { TablePagination } from "@/components/table-pagination";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { ValueLines } from "@/components/value-lines";
 import { usePagedSearch } from "@/hooks/use-paged-search";
+import { formatInstant } from "@/lib/clinical-formatters";
 import { codesText, lastPathPart, tokenText } from "@/lib/group-format";
 
 export const Route = createFileRoute("/provider/groups/")({
@@ -27,13 +28,13 @@ function GroupSearch() {
     () => ({ _sort: "-_lastUpdated", ...filters }),
     [filters],
   );
-  const { records, total, isLoading, isError, error, pagination } =
-    usePagedSearch<Group>("Group", params);
+  const search = usePagedSearch<Group>("Group", params);
+  const { total, isLoading, isError, error } = search;
 
   return (
     <div className="p-6 space-y-6">
       <section>
-        <h2 className="text-base font-semibold">Group Search</h2>
+        <h2>Group Search</h2>
         <p className="text-sm text-muted-foreground mt-0.5 mb-3">
           Filters go to the server as typed: system|value or a bare value.
         </p>
@@ -46,22 +47,18 @@ function GroupSearch() {
         >
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {FILTERS.map((name) => (
-              <div key={name} className="space-y-1.5">
-                <Label
-                  htmlFor={`group-${name}`}
-                  className="font-mono text-xs font-medium text-muted-foreground"
-                >
-                  {name}
-                </Label>
-                <Input
-                  id={`group-${name}`}
-                  value={draft[name]}
-                  onChange={(event) =>
-                    setDraft({ ...draft, [name]: event.target.value })
-                  }
-                  className="h-9 font-mono text-xs"
-                />
-              </div>
+              <Field key={name} label={name} mono>
+                {(control) => (
+                  <Input
+                    {...control}
+                    value={draft[name]}
+                    onChange={(event) =>
+                      setDraft({ ...draft, [name]: event.target.value })
+                    }
+                    className="font-mono"
+                  />
+                )}
+              </Field>
             ))}
           </div>
           <Button type="submit" size="sm" className="gap-2">
@@ -77,18 +74,12 @@ function GroupSearch() {
 
       {!isError && (
         <section className="border-t pt-4">
-          <h2 className="text-base font-semibold mb-3">
+          <h2 className="mb-3">
             Results
-            {!isLoading && total !== undefined && (
-              <span className="ml-2 text-sm font-normal text-muted-foreground">
-                (<span className="tabular">{total}</span> found)
-              </span>
-            )}
+            {!isLoading && total !== undefined && <Count value={total} />}
           </h2>
-          <ClinicalTable
-            loading={isLoading}
-            data={records}
-            keyExtractor={(group, index) => group.id ?? index}
+          <PagedTable
+            search={search}
             emptyMessage="No Groups found."
             columns={[
               {
@@ -133,12 +124,11 @@ function GroupSearch() {
               },
               {
                 header: "Last updated",
-                accessor: (group) => group.meta?.lastUpdated,
+                accessor: (group) => formatInstant(group.meta?.lastUpdated),
                 className: "font-mono text-xs",
               },
             ]}
           />
-          <TablePagination {...pagination} />
         </section>
       )}
     </div>

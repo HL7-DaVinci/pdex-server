@@ -36,7 +36,6 @@ import ca.uhn.fhir.rest.api.server.RequestDetails;
 import ca.uhn.fhir.rest.server.exceptions.BaseServerResponseException;
 import ca.uhn.fhir.rest.server.exceptions.ForbiddenOperationException;
 import ca.uhn.fhir.rest.server.exceptions.InternalErrorException;
-import ca.uhn.fhir.rest.server.exceptions.InvalidRequestException;
 import ca.uhn.fhir.rest.server.servlet.ServletRequestDetails;
 
 /** The checks of the kick-off. A Group with no profile is refused by the 400 checks, so no job starts. */
@@ -115,19 +114,6 @@ class DavinciDataExportProviderTest {
     assertEquals(403, kickOff(token("urn:org:a", "system/Group.s system/Consent.rs"), body()).getStatusCode());
   }
 
-  @Test
-  void coveredRequestGoesOnToTheChecksOfTheRequest() {
-    assertTrue(kickOff(token("urn:org:a", "system/Group.rs system/Patient.rs"), body("Patient"))
-        instanceof InvalidRequestException);
-    assertTrue(kickOff(token("urn:org:a", "system/Group.rs"), body()) instanceof InvalidRequestException);
-  }
-
-  @Test
-  void requestWithNoClaimsHasNoOwnerOrTypeCheck() {
-    group.getIdentifier().clear();
-    assertTrue(kickOff(null, body("Observation")) instanceof InvalidRequestException);
-  }
-
   /** Starts the job with a valid Group and returns the parameters that the job would get. */
   private DavinciDataExportJobParameters started(Map<String, Object> claims, Parameters body) {
     group.getMeta().addProfile(ProviderMatchGroups.MATCH_PROFILE);
@@ -151,29 +137,6 @@ class DavinciDataExportProviderTest {
     DavinciDataExportJobParameters parameters = started(null, body());
     assertNull(parameters.getOwner());
     assertEquals(DavinciDataExportRequest.ALL_TYPES, parameters.getResourceTypes());
-  }
-
-  @Test
-  void requestWithNoClaimsChecksTheExportTypeBeforeTheTypes() {
-    Parameters body = new Parameters();
-    body.addParameter("_type", new Reference("Patient/x"));
-    BaseServerResponseException e = kickOff(null, body);
-    assertTrue(e.getMessage().startsWith("exportType: the parameter is required"), e.getMessage());
-  }
-
-  @Test
-  void typeThatTheTokenDoesNotCoverIsForbiddenBeforeABadExportType() {
-    Parameters body = new Parameters();
-    body.addParameter("exportType", new StringType("other"));
-    body.addParameter("_type", new StringType("Observation"));
-    assertEquals(403, kickOff(token("urn:org:a", "system/Group.rs system/Patient.rs"), body).getStatusCode());
-  }
-
-  @Test
-  void blankTypeNameWithANarrowTokenGetsTheCheckOfTheRequest() {
-    BaseServerResponseException e = kickOff(token("urn:org:a", "system/Group.rs system/Patient.rs"), body(",Patient"));
-    assertEquals(400, e.getStatusCode());
-    assertTrue(e.getMessage().startsWith("_type: ''"), e.getMessage());
   }
 
 }

@@ -48,6 +48,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -249,28 +250,29 @@ class LoginControllerTest {
 	}
 
 	@Test
-	void b2bTokenWithNoObjectAndAnExpiredB2bTokenLeavesNoToken() throws Exception {
-		mockB2bOffer();
-		when(clients.send(any(), any())).thenReturn(json(200,
-				"{\"access_token\":\"at-b2b\",\"token_type\":\"Bearer\",\"expires_in\":1}"));
-		assertEquals(200, controller.b2bToken(fromApp(), b2bBody("system/*.rs", null)).getStatusCode().value());
-		verify(udap).b2bAssertion("b2b-client", B2B_TOKEN, null);
-		Map<String, Object> status = status();
-		assertEquals("client_credentials", status.get("grant"));
-		assertFalse(status.containsKey("hl7B2b"));
-		assertEquals("system/*.rs", status.get("scope"));
-
-		Thread.sleep(1100);
-		assertEquals(false, status().get("signedIn"));
-	}
-
-	@Test
-	void b2bTokenRefusals() throws Exception {
+	void b2bTokenRefusalsKeepThePatientTokenOfTheTarget() throws Exception {
+		when(clients.send(any(), any())).thenReturn(json(200, "{\"access_token\":\"at-1\",\"token_type\":\"Bearer\"}"));
+		assertHome(callback(start(ClientAuth.NONE), "code-1", null));
+		clearInvocations(clients);
+		String sessionId = session.getId();
 		mockB2bOffer();
 		assertRefused(400, "scope", controller.b2bToken(fromApp(), b2bBody(" ", null)));
 		Map<String, Object> notAnObject = new LinkedHashMap<>(b2bBody("system/*.rs", null));
 		notAnObject.put("hl7B2b", List.of("x"));
 		assertRefused(400, "hl7B2b", controller.b2bToken(fromApp(), notAnObject));
+		for (Object scenario : new Object[] {"other", "Payer", "", 1}) {
+			Map<String, Object> otherScenario = b2bBody("system/*.rs", null);
+			otherScenario.put("scenario", scenario);
+			assertRefused(400, "scenario", controller.b2bToken(fromApp(), otherScenario));
+		}
+		verify(udap, never()).b2bOffer(any());
+		assertEquals(sessionId, session.getId());
+		MockHttpServletRequest noSession = new MockHttpServletRequest();
+		noSession.addHeader(LoginFilter.APP_HEADER, "1");
+		Map<String, Object> badScenario = b2bBody("system/*.rs", null);
+		badScenario.put("scenario", "other");
+		assertRefused(400, "scenario", controller.b2bToken(noSession, badScenario));
+		assertNull(noSession.getSession(false));
 		Map<String, Object> otherEndpoint = new LinkedHashMap<>(b2bBody("system/*.rs", null));
 		otherEndpoint.put("tokenEndpoint", "https://other.example/token");
 		assertEquals(409, controller.b2bToken(fromApp(), otherEndpoint).getStatusCode().value());
@@ -279,19 +281,10 @@ class LoginControllerTest {
 		assertEquals(409, controller.b2bToken(fromApp(), otherRegistration).getStatusCode().value());
 		verify(clients, never()).send(any(), any());
 
-		when(clients.send(any(), any())).thenReturn(json(400, "{\"error\":\"invalid_request\",\"error_description\":"
-				+ "\"hl7-b2b \\\"organization_id\\\" is missing\\r\\n" + "y".repeat(1000) + "\"}"));
-		ResponseEntity<Object> refused = controller.b2bToken(fromApp(), b2bBody("system/*.rs", Map.of("version", "1")));
-		assertEquals(502, refused.getStatusCode().value());
-		String reason = (String) refused.getBody();
-		// The SDK drops each character of error_description outside the set of RFC 6749 section 5.2.
-		assertTrue(reason.startsWith("The token endpoint answered with an error: invalid_request."
-				+ " hl7-b2b organization_id is missingy"), reason);
-		assertTrue(reason.length() < 400, reason);
-		when(clients.send(any(), any())).thenReturn(json(400, "{\"error\":\"" + "c".repeat(2000) + "\"}"));
-		reason = (String) controller.b2bToken(fromApp(), b2bBody("system/*.rs", null)).getBody();
-		assertTrue(reason.startsWith("The token endpoint answered with an error: ccc"), reason);
-		assertTrue(reason.length() < 400, reason);
+		when(clients.send(any(), any())).thenReturn(json(400,
+				"{\"error\":\"invalid_request\",\"error_description\":\"organization_id is missing\"}"));
+		assertRefused(502, "invalid_request. organization_id is missing",
+				controller.b2bToken(fromApp(), b2bBody("system/*.rs", Map.of("version", "1"))));
 
 		when(clients.send(any(), any())).thenReturn(json(200,
 				"{\"access_token\":\"at-b2b\",\"token_type\":\"DPoP\",\"expires_in\":60}"));
@@ -302,7 +295,8 @@ class LoginControllerTest {
 
 		when(udap.b2bOffer(TARGET)).thenReturn(Optional.empty());
 		assertEquals(400, controller.b2bToken(fromApp(), b2bBody("system/*.rs", null)).getStatusCode().value());
-		assertEquals(false, status().get("signedIn"));
+		assertEquals("at-1", LoginSession.of(session).forTarget(TARGET).orElseThrow().accessToken());
+		assertEquals("authorization_code", status().get("grant"));
 
 		MockHttpServletRequest noProof = new MockHttpServletRequest();
 		noProof.setSession(session);
@@ -316,53 +310,16 @@ class LoginControllerTest {
 		assertFalse(status().containsKey("scenario"));
 
 		mockB2bOffer();
-		for (Object scenario : new Object[] {"payer", "provider", null}) {
+		for (Object scenario : new Object[] {"payer", null}) {
 			Map<String, Object> body = b2bBody("system/*.rs", null);
 			body.put("scenario", scenario);
 			assertEquals(200, controller.b2bToken(fromApp(), body).getStatusCode().value());
 			assertEquals(scenario == null ? "provider" : scenario, status().get("scenario"));
 		}
-		assertEquals(200, controller.b2bToken(fromApp(), b2bBody("system/*.rs", null)).getStatusCode().value());
-		assertEquals("provider", status().get("scenario"));
-	}
-
-	@Test
-	void anUnknownScenarioSendsNoRequestAndKeepsTheTokenOfTheTarget() throws Exception {
-		mockB2bOffer();
-		when(clients.send(any(), any())).thenReturn(json(200, "{\"access_token\":\"at-1\",\"token_type\":\"Bearer\"}"));
-		assertHome(callback(start(ClientAuth.NONE), "code-1", null));
-		String sessionId = session.getId();
-		for (Object scenario : new Object[] {"other", "", "Payer", 1, true, List.of("payer"), Map.of("payer", "payer")}) {
-			Map<String, Object> body = b2bBody("system/*.rs", null);
-			body.put("scenario", scenario);
-			assertRefused(400, "scenario", controller.b2bToken(fromApp(), body));
-		}
-		verify(udap, never()).b2bOffer(any());
-		verify(udap, never()).registerB2b(any(), any(), any());
-		verify(clients, times(1)).send(any(), any());
-		assertEquals(sessionId, session.getId());
-		assertEquals("at-1", LoginSession.of(session).forTarget(TARGET).orElseThrow().accessToken());
-		assertEquals("authorization_code", status().get("grant"));
-
-		MockHttpServletRequest noSession = new MockHttpServletRequest();
-		noSession.addHeader(LoginFilter.APP_HEADER, "1");
-		Map<String, Object> body = b2bBody("system/*.rs", null);
-		body.put("scenario", "other");
-		assertRefused(400, "scenario", controller.b2bToken(noSession, body));
-		assertNull(noSession.getSession(false));
-	}
-
-	@Test
-	void refusedB2bTokenKeepsThePatientTokenOfTheTarget() throws Exception {
-		when(clients.send(any(), any())).thenReturn(json(200, "{\"access_token\":\"at-1\",\"token_type\":\"Bearer\"}"));
-		assertHome(callback(start(ClientAuth.NONE), "code-1", null));
-		mockB2bOffer();
-		when(clients.send(any(), any())).thenReturn(json(400, "{\"error\":\"invalid_request\"}"));
-		assertEquals(502, controller.b2bToken(fromApp(), b2bBody("system/*.rs", null)).getStatusCode().value());
-		Map<String, Object> status = status();
-		assertEquals(true, status.get("signedIn"));
-		assertEquals("authorization_code", status.get("grant"));
-		assertEquals("at-1", LoginSession.of(session).forTarget(TARGET).orElseThrow().accessToken());
+		verify(udap, times(2)).b2bAssertion("b2b-client", B2B_TOKEN, null);
+		assertFalse(status().containsKey("hl7B2b"));
+		// The answer has no scope, so the token has the requested scope.
+		assertEquals("system/*.rs", status().get("scope"));
 	}
 
 	@Test
@@ -397,26 +354,17 @@ class LoginControllerTest {
 		assertEquals(404, controller.token(noSession, OWN).getStatusCode().value());
 		assertNull(noSession.getSession(false));
 
-		String other = "https://other.example/fhir";
-		when(clients.target(eq(other), any(), anyInt()))
-				.thenReturn(new Target(Kind.TYPED, URI.create(other), URI.create(other)));
-		ResponseEntity<Object> otherTarget = controller.token(fromApp(), other);
-		assertRefused(404, "no token", otherTarget);
-		assertFalse(otherTarget.getBody().toString().contains("at-1"));
-		when(clients.target(eq("same-base"), any(), anyInt()))
-				.thenReturn(new Target(Kind.TYPED, TARGET.fhirBase(), TARGET.discoveryBase()));
-		assertRefused(404, "no token", controller.token(fromApp(), "same-base"));
 		// The own server is matched by kind only, so the base check needs a typed server.
 		URI typedBase = URI.create("https://a.example/fhir");
+		URI other = URI.create("https://other.example/fhir");
 		LoginSession.of(session).put(new TokenSet(Kind.TYPED, typedBase, "at-typed", null, "patient/*.rs",
 				null, null, false, GrantType.AUTHORIZATION_CODE, null, null));
 		when(clients.target(eq("typed"), any(), anyInt())).thenReturn(new Target(Kind.TYPED, typedBase, typedBase));
 		assertToken("at-typed", controller.token(fromApp(), "typed"));
-		when(clients.target(eq("same-kind"), any(), anyInt()))
-				.thenReturn(new Target(Kind.TYPED, URI.create(other), URI.create(other)));
+		when(clients.target(eq("same-kind"), any(), anyInt())).thenReturn(new Target(Kind.TYPED, other, other));
 		assertRefused(404, "no token", controller.token(fromApp(), "same-kind"));
-		when(clients.target(eq("listed"), any(), anyInt())).thenReturn(new Target(Kind.LISTED, typedBase, typedBase));
-		assertRefused(404, "no token", controller.token(fromApp(), "listed"));
+		when(clients.target(eq("same-base"), any(), anyInt())).thenReturn(new Target(Kind.LISTED, typedBase, typedBase));
+		assertRefused(404, "no token", controller.token(fromApp(), "same-base"));
 
 		LoginSession.of(session).remove(Kind.OWN, TARGET.fhirBaseWithoutSlash());
 		assertRefused(404, "no token", controller.token(fromApp(), OWN));

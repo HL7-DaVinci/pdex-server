@@ -1,4 +1,5 @@
 import {
+  type QueryMeta,
   type UseMutationResult,
   type UseQueryResult,
   useMutation,
@@ -11,11 +12,10 @@ import type {
   Coverage,
   ExplanationOfBenefit,
   FhirResource,
-  HumanName,
   Organization,
   Reference,
 } from "fhir/r4";
-import { formatCodeableConcept } from "@/lib/clinical-formatters";
+import { formatCodeableConcept, nameText } from "@/lib/clinical-formatters";
 import {
   buildProviderConsent,
   coveragePlanName,
@@ -61,15 +61,6 @@ export async function searchAll<T extends FhirResource>(
   return found;
 }
 
-export function nameText(name: HumanName | undefined): string | undefined {
-  if (!name) return undefined;
-  return (
-    name.text ||
-    [...(name.given ?? []), name.family].filter(Boolean).join(" ") ||
-    undefined
-  );
-}
-
 function nameOfResource(resource: FhirResource): string | undefined {
   switch (resource.resourceType) {
     case "Organization":
@@ -79,7 +70,7 @@ function nameOfResource(resource: FhirResource): string | undefined {
       return resource.practitioner?.display || resource.organization?.display;
     case "Practitioner":
     case "Patient":
-      return nameText(resource.name?.[0]);
+      return nameText(resource.name);
     case "Coverage":
       return coveragePlanName(resource);
     case "Medication":
@@ -124,6 +115,7 @@ export function usePriorAuthorization(
       fhirFetch<ExplanationOfBenefit>(
         `${serverUrl}/ExplanationOfBenefit/${encodeURIComponent(id)}`,
       ),
+    meta: { handledErrors: "all" },
     staleTime: 30 * 1000,
     enabled: !!serverUrl && !!id,
   });
@@ -155,12 +147,14 @@ export function useConsents(
         // The server caches an equal search for 60 seconds, which would hide a new choice
         { headers: { "Cache-Control": "no-cache" } },
       ),
+    meta: { handledErrors: "all" },
     enabled: !!serverUrl && !!memberId,
   });
 }
 
 export function useMemberCoverages(
   memberId: string,
+  meta?: QueryMeta,
 ): UseQueryResult<Coverage[], FhirError> {
   const { serverUrl } = useFhirServer();
 
@@ -176,6 +170,7 @@ export function useMemberCoverages(
       ),
     staleTime: 60 * 1000,
     enabled: !!serverUrl && !!memberId,
+    meta,
   });
 }
 

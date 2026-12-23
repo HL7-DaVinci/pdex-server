@@ -1,12 +1,14 @@
 import type { Parameters } from "fhir/r4";
-import { Braces, Calendar, Copy } from "lucide-react";
+import { Calendar } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ClinicalTable } from "@/components/clinical-table";
 import { CodeView } from "@/components/code-view";
+import { CopyButton } from "@/components/copy-button";
+import { EditJsonButton } from "@/components/edit-json-button";
 import { JsonEditorDialog } from "@/components/json-editor-dialog";
 import { Row, Rule } from "@/components/labeled-row";
-import { copy, KickOffAnswer } from "@/components/provider/request-review";
+import { KickOffAnswer } from "@/components/provider/request-review";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -182,7 +184,7 @@ export function ExportRequest({
             <ClinicalTable
               data={members}
               keyExtractor={(reference) => reference}
-              emptyMessage="No Patient member in this Group"
+              emptyMessage="No Patient member in this Group."
               columns={[
                 {
                   header: "Select",
@@ -264,25 +266,9 @@ export function ExportRequest({
       </div>
       <div className="space-y-3">
         <div className="flex items-center gap-3">
-          <h3 className="text-sm font-semibold">Request body: Parameters</h3>
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-6 px-2 text-xs"
-            onClick={() => setEditing(true)}
-          >
-            <Braces aria-hidden className="size-3" />
-            Edit JSON
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-6 px-2 text-xs"
-            onClick={() => void copy(json)}
-          >
-            <Copy aria-hidden className="size-3" />
-            Copy
-          </Button>
+          <h3>Request body: Parameters</h3>
+          <EditJsonButton onClick={() => setEditing(true)} />
+          <CopyButton text={json} size="xs" />
         </div>
         <CodeView value={json} language="json" label="Request body" />
       </div>
@@ -305,7 +291,7 @@ export function ExportRequest({
               Array.isArray(data)
             ) {
               toast.error("The JSON needs to be an object");
-              return;
+              return false;
             }
             onChange(data as Parameters);
             setEditing(false);

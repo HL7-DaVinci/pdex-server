@@ -22,10 +22,16 @@ vi.mock("@/components/code-view", () => ({
 }));
 
 let editedJson: unknown = {};
+let saveAnswer: unknown;
 
 vi.mock("@/components/json-editor-dialog", () => ({
-  JsonEditorDialog: ({ onSave }: { onSave: (data: unknown) => void }) => (
-    <button type="button" onClick={() => onSave(editedJson)}>
+  JsonEditorDialog: ({ onSave }: { onSave: (data: unknown) => unknown }) => (
+    <button
+      type="button"
+      onClick={() => {
+        saveAnswer = onSave(editedJson);
+      }}
+    >
       save edit
     </button>
   ),
@@ -273,6 +279,7 @@ describe("B2bTokenForm", () => {
     fireEvent.click(screen.getByRole("button", { name: "save edit" }));
 
     expect(shownObject()).toEqual(DEFAULT_B2B_OBJECT);
+    expect(saveAnswer).toBe(false);
   });
 
   it("shows the text of a refusal as it is and loads no page", async () => {
@@ -287,7 +294,7 @@ describe("B2bTokenForm", () => {
       await screen.findByText(
         "The token endpoint answered with an error: invalid_scope",
       ),
-    ).toBeInTheDocument();
+    ).toHaveAttribute("role", "alert");
     expect(assign).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Request token" })).toBeEnabled();
   });

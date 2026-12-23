@@ -1,8 +1,6 @@
 import {
-  Check,
   ChevronDown,
   ChevronRight,
-  Copy,
   Pin,
   PinOff,
   Trash2,
@@ -15,7 +13,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { toast } from "sonner";
+import { CopyButton } from "@/components/copy-button";
 import {
   JsonViewerDialog,
   useJsonViewer,
@@ -103,8 +101,8 @@ export function RequestLogDrawer({
       >
         <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-4">
           <div className="flex items-center gap-2">
-            <h2 className="text-sm font-semibold">FHIR requests</h2>
-            <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
+            <h2 className="text-sm">FHIR requests</h2>
+            <Badge variant="secondary" className="px-1.5 py-0">
               {shown.length === entries.length
                 ? entries.length
                 : `${shown.length} / ${entries.length}`}
@@ -143,7 +141,7 @@ export function RequestLogDrawer({
             onChange={(e) => setUrlFilter(e.target.value)}
             placeholder="Filter by URL"
             aria-label="Filter by URL"
-            className="h-8 text-xs"
+            className="h-8"
           />
         </div>
 
@@ -197,8 +195,7 @@ function IconButton({
       <TooltipTrigger asChild>
         <Button
           variant="ghost"
-          size="icon"
-          className="h-7 w-7"
+          size="icon-sm"
           onClick={onClick}
           aria-label={label}
         >
@@ -219,7 +216,7 @@ function SignInLine({ serverUrl }: { serverUrl: string }) {
     return null;
   }
   return (
-    <div className="space-y-1 border-b px-3 py-1.5 text-[11px] text-muted-foreground">
+    <div className="space-y-1 border-b px-3 py-1.5 text-xs text-muted-foreground">
       {status.fhirUser && (
         <p>
           fhirUser <code className="break-all">{status.fhirUser}</code>
@@ -263,12 +260,8 @@ const RequestRow = memo(function RequestRow({
         <div className="min-w-0 flex-1 space-y-0.5">
           <div className="flex items-start gap-1.5">
             <Badge
-              variant={success ? "outline" : "destructive"}
-              className={cn(
-                "px-1.5 py-0 font-mono text-[10px]",
-                success &&
-                  "border-transparent bg-green-600/15 text-green-700 dark:text-green-400",
-              )}
+              variant={success ? "success" : "destructive"}
+              className="px-1.5 py-0 font-mono"
             >
               {status}
             </Badge>
@@ -279,7 +272,7 @@ const RequestRow = memo(function RequestRow({
               {shownUrl}
             </span>
             {entry.viaProxy && (
-              <Badge variant="outline" className="px-1 py-0 text-[9px]">
+              <Badge variant="outline" className="px-1 py-0">
                 via proxy
               </Badge>
             )}
@@ -307,8 +300,7 @@ const RequestRow = memo(function RequestRow({
             {entry.requestBody !== null && (
               <Button
                 variant="outline"
-                size="sm"
-                className="h-6 px-2 text-[10px]"
+                size="xs"
                 onClick={() =>
                   onViewJson(
                     entry.requestBody,
@@ -323,8 +315,7 @@ const RequestRow = memo(function RequestRow({
             {entry.responseBody !== null && (
               <Button
                 variant="outline"
-                size="sm"
-                className="h-6 px-2 text-[10px]"
+                size="xs"
                 onClick={() =>
                   onViewJson(
                     entry.responseBody,
@@ -336,7 +327,12 @@ const RequestRow = memo(function RequestRow({
                 Response body
               </Button>
             )}
-            <CopyCurlButton entry={entry} />
+            <CopyButton
+              text={toCurl(entry)}
+              what="curl command"
+              label="Copy as curl"
+              size="xs"
+            />
           </div>
         </div>
       )}
@@ -366,48 +362,5 @@ function HeaderList({
         </ul>
       )}
     </div>
-  );
-}
-
-function CopyCurlButton({ entry }: { entry: RequestLogEntry }) {
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    if (!copied) {
-      return;
-    }
-    const timer = setTimeout(() => setCopied(false), 2000);
-    return () => clearTimeout(timer);
-  }, [copied]);
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(toCurl(entry));
-      setCopied(true);
-      toast.success("curl command copied to clipboard");
-    } catch {
-      toast.error("Failed to copy to clipboard");
-    }
-  };
-
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      className="h-6 px-2 text-[10px]"
-      onClick={copy}
-    >
-      {copied ? (
-        <>
-          <Check className="h-3 w-3" />
-          Copied
-        </>
-      ) : (
-        <>
-          <Copy className="h-3 w-3" />
-          Copy as curl
-        </>
-      )}
-    </Button>
   );
 }

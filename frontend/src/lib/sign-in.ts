@@ -1,3 +1,4 @@
+import { queryOptions } from "@tanstack/react-query";
 import type { FhirError } from "@/hooks/use-fhir-api";
 import {
   type B2bObject,
@@ -217,6 +218,11 @@ export async function getPeople(): Promise<People> {
   const response = await authFetch("/auth/people");
   return response.json();
 }
+
+export const peopleQuery = queryOptions({
+  queryKey: ["auth", "people"],
+  queryFn: getPeople,
+});
 
 /** Sends the client values to the server, which keeps them in the session. */
 export async function saveClient(

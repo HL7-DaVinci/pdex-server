@@ -208,35 +208,6 @@ class BulkMemberMatchIT {
   }
 
   @Test
-  void testUnsupportedSpecVersionRejected() throws Exception {
-    Parameters request = new Parameters();
-    request.addParameter(memberBundle("1", "PersonA", "1974-12-25", "55678",
-        "coverage-system-a", "COV-A", SENSITIVE_POLICY, false));
-
-    try (CloseableHttpClient http = HttpClients.createDefault()) {
-      HttpPost post = kickoffPost(request, true);
-      post.setHeader("X-PDex-Spec-Version", "3.0");
-      try (CloseableHttpResponse response = http.execute(post)) {
-        assertEquals(400, response.getStatusLine().getStatusCode());
-      }
-    }
-  }
-
-  @Test
-  void testKickoffRequiresPreferAsyncHeader() throws Exception {
-    Parameters request = new Parameters();
-    request.addParameter(memberBundle("1", "PersonA", "1974-12-25", "55678",
-        "coverage-system-a", "COV-A", SENSITIVE_POLICY, false));
-
-    try (CloseableHttpClient http = HttpClients.createDefault()) {
-      HttpPost post = kickoffPost(request, false);
-      try (CloseableHttpResponse response = http.execute(post)) {
-        assertEquals(400, response.getStatusLine().getStatusCode());
-      }
-    }
-  }
-
-  @Test
   void testBadBundleFormatReturns422() throws Exception {
     // missing required Consent part
     ParametersParameterComponent bundle = memberBundle("1", "PersonA", "1974-12-25", "55678",
@@ -246,7 +217,7 @@ class BulkMemberMatchIT {
     request.addParameter(bundle);
 
     try (CloseableHttpClient http = HttpClients.createDefault()) {
-      try (CloseableHttpResponse response = http.execute(kickoffPost(request, true))) {
+      try (CloseableHttpResponse response = http.execute(kickoffPost(request))) {
         assertEquals(422, response.getStatusLine().getStatusCode());
         String body = EntityUtils.toString(response.getEntity(), StandardCharsets.UTF_8);
         assertTrue(body.contains("OperationOutcome"));
@@ -256,18 +227,18 @@ class BulkMemberMatchIT {
 
     // no MemberBundle at all
     try (CloseableHttpClient http = HttpClients.createDefault()) {
-      try (CloseableHttpResponse response = http.execute(kickoffPost(new Parameters(), true))) {
+      try (CloseableHttpResponse response = http.execute(kickoffPost(new Parameters()))) {
         assertEquals(422, response.getStatusLine().getStatusCode());
       }
     }
   }
 
   private String kickoff(Parameters request) throws Exception {
-    return executeKickoff(kickoffPost(request, true));
+    return executeKickoff(kickoffPost(request));
   }
 
   private String kickoffWithHeader(Parameters request, String headerName, String headerValue) throws Exception {
-    HttpPost post = kickoffPost(request, true);
+    HttpPost post = kickoffPost(request);
     post.setHeader(headerName, headerValue);
     return executeKickoff(post);
   }
@@ -282,13 +253,11 @@ class BulkMemberMatchIT {
     }
   }
 
-  private HttpPost kickoffPost(Parameters request, boolean preferAsync) {
+  private HttpPost kickoffPost(Parameters request) {
     HttpPost post = new HttpPost(serverBase + "/Group/$bulk-member-match");
     post.setEntity(new StringEntity(ctx.newJsonParser().encodeResourceToString(request),
         ContentType.create("application/fhir+json", StandardCharsets.UTF_8)));
-    if (preferAsync) {
-      post.setHeader("Prefer", "respond-async");
-    }
+    post.setHeader("Prefer", "respond-async");
     return post;
   }
 

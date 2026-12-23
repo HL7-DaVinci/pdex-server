@@ -1,5 +1,6 @@
 import type { OperationOutcome } from "fhir/r4";
 import type { ReactNode } from "react";
+import { Detail, DetailList } from "@/components/detail-list";
 import { ErrorBody } from "@/components/error-body";
 import { JsonButton } from "@/components/member/fhir-details";
 import { QueryError } from "@/components/query-error";
@@ -80,10 +81,11 @@ export function JobStatus({
           Remove
         </Button>
       </div>
-      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-1 text-sm">
-        <dt className="font-mono text-xs text-muted-foreground">Status URL</dt>
-        <dd className="font-mono text-xs break-all">{job.statusUrl}</dd>
-      </dl>
+      <DetailList>
+        <Detail label="Status URL">
+          <span className="font-mono text-xs break-all">{job.statusUrl}</span>
+        </Detail>
+      </DetailList>
       {(progress || nextCheckAt !== undefined) && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           {progress && <span>{progress}</span>}

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { ClinicalTable } from "@/components/clinical-table";
 import { CodeView } from "@/components/code-view";
+import { LoadingLine } from "@/components/loading-line";
 import { QueryError } from "@/components/query-error";
 import { Button } from "@/components/ui/button";
 import type { Manifest, ManifestFile } from "@/lib/async-job";
@@ -51,9 +52,8 @@ function DownloadButton({ row }: { row: ManifestRow }) {
   });
   return (
     <Button
-      size="sm"
+      size="xs"
       variant="outline"
-      className="h-6 px-2 text-xs"
       aria-label={`Download ${row.url}`}
       disabled={download.isPending}
       onClick={() => download.mutate()}
@@ -94,7 +94,7 @@ export function ManifestTable({
   return (
     <section className="space-y-3 border-t pt-4">
       <div className="flex items-center gap-3">
-        <h3 className="text-sm font-semibold">Manifest files</h3>
+        <h3>Manifest files</h3>
         {rawManifest && (
           <Button size="sm" {...buttonProps("raw-manifest", rawManifest.url)}>
             Raw manifest
@@ -120,16 +120,14 @@ export function ManifestTable({
               accessor: (row) => (
                 <span className="flex gap-2">
                   <Button
-                    size="sm"
-                    className="h-6 px-2 text-xs"
+                    size="xs"
                     aria-label={`Open ${row.url}`}
                     {...buttonProps("rows", row.url)}
                   >
                     Open
                   </Button>
                   <Button
-                    size="sm"
-                    className="h-6 px-2 text-xs"
+                    size="xs"
                     aria-label={`Raw ${row.url}`}
                     {...buttonProps("raw-file", row.url)}
                   >
@@ -142,7 +140,7 @@ export function ManifestTable({
           ]}
           data={rows}
           keyExtractor={(row, index) => `${row.list}-${index}`}
-          emptyMessage="No files in the manifest"
+          emptyMessage="No files in the manifest."
         />
         {open &&
           (open.kind === "rows" ? (
@@ -151,9 +149,7 @@ export function ManifestTable({
             <div className="space-y-2">
               <p className="font-mono text-xs text-muted-foreground break-all">{`GET ${open.url}`}</p>
               <QueryError error={rawFile.error} />
-              {open.kind === "raw-file" && rawFile.isLoading && (
-                <p className="text-xs text-muted-foreground">Loading</p>
-              )}
+              {open.kind === "raw-file" && rawFile.isLoading && <LoadingLine />}
               <CodeView
                 value={
                   open.kind === "raw-manifest"

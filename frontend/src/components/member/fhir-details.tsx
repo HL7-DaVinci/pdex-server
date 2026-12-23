@@ -4,8 +4,10 @@ import { useState } from "react";
 import { JsonViewerDialog } from "@/components/json-viewer-dialog";
 import { Button } from "@/components/ui/button";
 
+export const NO_RESOURCE_TYPE = "(no resourceType)";
+
 function typeAndId(resource: FhirResource): string {
-  const type = resource.resourceType ?? "(no resourceType)";
+  const type = resource.resourceType ?? NO_RESOURCE_TYPE;
   return resource.id ? `${type}/${resource.id}` : type;
 }
 
@@ -15,12 +17,11 @@ export function JsonButton({ resource }: { resource: FhirResource }) {
     <>
       <Button
         variant="outline"
-        size="sm"
-        className="h-6 px-2 text-xs"
+        size="xs"
         aria-label={`View JSON of ${typeAndId(resource)}`}
         onClick={() => setOpen(true)}
       >
-        <Braces aria-hidden className="size-3" />
+        <Braces aria-hidden />
         JSON
       </Button>
       {open && (

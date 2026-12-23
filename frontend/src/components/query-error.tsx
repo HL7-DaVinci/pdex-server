@@ -13,7 +13,7 @@ export function QueryError({
 }): ReactNode {
   if (!error) return null;
   return (
-    <p role="alert" className={cn("text-sm text-destructive", className)}>
+    <p role="alert" className={cn("text-sm text-destructive-text", className)}>
       {error.message || fallback || "Request failed"}
     </p>
   );

@@ -9,9 +9,9 @@ import type {
   Reference,
 } from "fhir/r4";
 import { type ReactNode, useState } from "react";
-import { ClinicalTable } from "@/components/clinical-table";
+import { Count } from "@/components/count";
+import { PagedTable } from "@/components/paged-table";
 import { QueryError } from "@/components/query-error";
-import { TablePagination } from "@/components/table-pagination";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { usePagedSearch } from "@/hooks/use-paged-search";
 import { formatClinicalDate } from "@/lib/clinical-formatters";
@@ -43,18 +43,14 @@ function RecordTable<T extends FhirResource>({
 }: RecordTableProps<T>) {
   // The scope of the member can lack Provenance, and the server then answers 403
   const [sourcesAvailable, setSourcesAvailable] = useState(true);
-  const { records, included, total, isLoading, isError, error, pagination } =
-    usePagedSearch<T>(
-      resourceType,
-      {
-        ...params,
-        patient: memberId,
-        ...(sourcesAvailable && { _revinclude: "Provenance:target" }),
-      },
-      // The page deals with that 403 by a search with no _revinclude
-      sourcesAvailable ? { meta: { handledErrors: [403] } } : undefined,
-    );
+  const search = usePagedSearch<T>(resourceType, {
+    ...params,
+    patient: memberId,
+    ...(sourcesAvailable && { _revinclude: "Provenance:target" }),
+  });
+  const { records, included, total, isLoading, isError, error } = search;
 
+  // The page deals with that 403 by a search with no _revinclude
   const refusedSources = isError && error?.status === 403 && sourcesAvailable;
   if (refusedSources) setSourcesAvailable(false);
 
@@ -65,18 +61,13 @@ function RecordTable<T extends FhirResource>({
   return (
     <section className="space-y-2">
       {title && (
-        <h3 className="text-base font-semibold">
+        <h3>
           {title}
-          {!isLoading && (
-            <span className="ml-2 text-sm font-normal text-muted-foreground">
-              (<span className="tabular">{total ?? records.length}</span>)
-            </span>
-          )}
+          {!isLoading && <Count value={total ?? records.length} />}
         </h3>
       )}
-      <ClinicalTable
-        loading={isLoading}
-        keyExtractor={(row, index) => row.id ?? index}
+      <PagedTable
+        search={search}
         columns={[
           {
             header: "ID",
@@ -99,10 +90,8 @@ function RecordTable<T extends FhirResource>({
             ),
           },
         ]}
-        data={records}
         emptyMessage={emptyMessage}
       />
-      <TablePagination {...pagination} />
     </section>
   );
 }
@@ -269,7 +258,7 @@ const TABS: {
 export function PatientRecord({ memberId }: { memberId: string }) {
   return (
     <div className="p-6 space-y-4">
-      <h2 className="text-base font-semibold">Patient record</h2>
+      <h2>Patient record</h2>
       <Tabs defaultValue="coverage">
         <TabsList>
           {TABS.map((tab) => (

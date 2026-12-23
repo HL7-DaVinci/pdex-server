@@ -1,8 +1,9 @@
 import { KeyRound } from "lucide-react";
 import { useEffect, useState } from "react";
 import { CodeView } from "@/components/code-view";
-import { Row } from "@/components/labeled-row";
-import { copy } from "@/components/provider/request-review";
+import { CopyButton } from "@/components/copy-button";
+import { Detail, DetailList } from "@/components/detail-list";
+import { LoadingLine } from "@/components/loading-line";
 import { QueryError } from "@/components/query-error";
 import { useSignInStatus } from "@/components/sign-in-section";
 import { Button } from "@/components/ui/button";
@@ -39,16 +40,16 @@ function tokenEndpoint(status: SignInStatus): string | undefined {
 
 function Rows({ rows }: { rows: [string, string | undefined][] }) {
   return (
-    <div className="grid grid-cols-[8rem_minmax(0,1fr)] gap-x-6 gap-y-2 text-sm">
+    <DetailList>
       {rows.map(
         ([label, value]) =>
           value && (
-            <Row key={label} label={label} compact>
+            <Detail key={label} label={label} mono>
               <code className="break-all text-xs">{value}</code>
-            </Row>
+            </Detail>
           ),
       )}
-    </div>
+    </DetailList>
   );
 }
 
@@ -85,7 +86,7 @@ function TokenContent({
     return <QueryError error={error} fallback="Failed to read the token" />;
   }
   if (token === undefined) {
-    return <p className="text-xs text-muted-foreground">Loading...</p>;
+    return <LoadingLine />;
   }
   const jwt = decodeJwt(token);
   const times = TIME_MEMBERS.map((name): [string, string | undefined] => [
@@ -101,25 +102,13 @@ function TokenContent({
           </pre>
         </section>
         <div className="flex gap-2">
-          <Button
-            variant="outline"
+          <CopyButton text={token} what="Token" label="Copy token" size="sm" />
+          <CopyButton
+            text={`Authorization: Bearer ${token}`}
+            what="Authorization header"
+            label="Copy Authorization header"
             size="sm"
-            onClick={() => void copy(token, "Token")}
-          >
-            Copy token
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() =>
-              void copy(
-                `Authorization: Bearer ${token}`,
-                "Authorization header",
-              )
-            }
-          >
-            Copy Authorization header
-          </Button>
+          />
         </div>
       </div>
       <Rows
@@ -176,7 +165,7 @@ export function TokenDialog({ server }: { server: string }) {
           <span className="hidden xl:inline">View token</span>
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[90vh] max-w-2xl overflow-x-hidden overflow-y-auto [&>*]:min-w-0">
+      <DialogContent className="max-w-2xl overflow-x-hidden [&>*]:min-w-0">
         <DialogHeader>
           <DialogTitle>Access token</DialogTitle>
           <DialogDescription>

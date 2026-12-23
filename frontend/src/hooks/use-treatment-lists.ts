@@ -13,7 +13,9 @@ import type {
   PractitionerRole,
   Reference,
 } from "fhir/r4";
+import { nameText } from "@/lib/clinical-formatters";
 import { isRelativeReference, referenceParts } from "@/lib/member-record";
+import { NPI_SYSTEM } from "@/lib/provider-match";
 import {
   listedProviders,
   listMember,
@@ -22,9 +24,8 @@ import {
 } from "@/lib/treatment-relationship";
 import { type FhirError, fhirFetch, fhirRequest } from "./use-fhir-api";
 import { useFhirServer } from "./use-fhir-server";
-import { nameText, searchAll } from "./use-member-api";
+import { searchAll } from "./use-member-api";
 
-const NPI_SYSTEM = "http://hl7.org/fhir/sid/us-npi";
 /** Our server caches an equal search for 60 seconds, which would hide a change. */
 export const NO_CACHE = { "Cache-Control": "no-cache" };
 const WRITE_KEY = ["fhir", "treatment-list", "write"];
@@ -303,7 +304,7 @@ export function useProvider(entity: Reference | undefined) {
     found ? npiText(found) : "";
   return {
     name:
-      (practitioner && nameText(practitioner.name?.[0])) ??
+      (practitioner && nameText(practitioner.name)) ??
       role?.practitioner?.display ??
       display,
     npi: shownNpi(practitioner),

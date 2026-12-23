@@ -168,6 +168,12 @@ class ProviderAccessOptOutTest {
   }
 
   @Test
+  void newestStartWinsOverANewerLastUpdated() {
+    assertTrue(optedOut(updated(consent(ConsentProvisionType.DENY, "2026-12-01T00:00:00Z"), "2026-12-01T00:00:00Z"),
+        updated(consent(ConsentProvisionType.PERMIT, "2026-11-01T00:00:00Z"), "2026-12-02T00:00:00Z")));
+  }
+
+  @Test
   void sameStartNewestLastUpdatedWins() {
     Consent deny = updated(consent(ConsentProvisionType.DENY, "2026-12-01T00:00:00Z"), "2026-12-02T00:00:00Z");
     Consent permit = updated(consent(ConsentProvisionType.PERMIT, "2026-12-01T00:00:00Z"), "2026-12-03T00:00:00Z");

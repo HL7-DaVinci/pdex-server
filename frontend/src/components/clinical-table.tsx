@@ -7,12 +7,11 @@ interface Column<T> {
   className?: string;
 }
 
-interface ClinicalTableProps<T> {
+export interface ClinicalTableProps<T> {
   columns: Column<T>[];
   data: T[];
   keyExtractor?: (row: T, index: number) => string | number;
   loading?: boolean;
-  skeletonRows?: number;
   emptyMessage?: string;
 }
 
@@ -21,7 +20,6 @@ export function ClinicalTable<T>({
   data,
   keyExtractor,
   loading = false,
-  skeletonRows = 5,
   emptyMessage = "No data available",
 }: ClinicalTableProps<T>) {
   const skeletonWidths = ["w-3/4", "w-1/2", "w-2/3", "w-1/3", "w-5/6"];
@@ -57,7 +55,7 @@ export function ClinicalTable<T>({
             </tr>
           )}
           {loading
-            ? Array.from({ length: skeletonRows }).map((_, i) => (
+            ? Array.from({ length: 5 }).map((_, i) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: skeleton placeholders never reorder
                 <tr key={i}>
                   {columns.map((col, j) => (

@@ -234,6 +234,19 @@ describe("SignInSection", () => {
     });
   });
 
+  it("shows a failed save as an alert", async () => {
+    renderSection();
+    const save = await screen.findByRole("button", { name: "Save" });
+    fetchMock.mockImplementationOnce(async () => {
+      throw new Error("The network is down");
+    });
+    fireEvent.click(save);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The network is down",
+    );
+  });
+
   it("shows the reason when the server refuses plain http", async () => {
     const reason = "The server URL uses plain http.";
     status = { offered: false, plainHttp: true, reason, signedIn: false };

@@ -1,14 +1,16 @@
 import type { Parameters } from "fhir/r4";
-import { Copy, TriangleAlert } from "lucide-react";
-import { toast } from "sonner";
+import { TriangleAlert } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { ClinicalTable } from "@/components/clinical-table";
 import { CodeView } from "@/components/code-view";
+import { CopyButton } from "@/components/copy-button";
 import { ErrorBody } from "@/components/error-body";
 import { JsonButton } from "@/components/member/fhir-details";
 import { QueryError } from "@/components/query-error";
 import { Button } from "@/components/ui/button";
 import type { FhirError } from "@/hooks/use-fhir-api";
 import {
+  emptyCountText,
   emptyFieldCount,
   fieldsFromBlock,
   type MemberBlock,
@@ -17,9 +19,19 @@ import {
   missingElements,
 } from "@/lib/provider-match";
 
+// The route keeps the error, so a later mount must not move the page again
+const broughtIntoView = new WeakSet<FhirError>();
+
 export function KickOffAnswer({ error }: { error: FhirError }) {
+  const container = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (broughtIntoView.has(error)) return;
+    broughtIntoView.add(error);
+    container.current?.focus({ preventScroll: true });
+    container.current?.scrollIntoView({ block: "center" });
+  }, [error]);
   return (
-    <div className="space-y-2">
+    <div ref={container} tabIndex={-1} className="space-y-2">
       {error.status !== undefined && (
         <p className="font-mono text-xs">{`Kick-off answer: ${error.status}`}</p>
       )}
@@ -59,16 +71,6 @@ function consentSummary(block: MemberBlock) {
   return <CellParts parts={[npis, attestedOn]} />;
 }
 
-/** `what` names the copied text in the toast. */
-export async function copy(text: string, what = "JSON") {
-  try {
-    await navigator.clipboard.writeText(text);
-    toast.success(`${what} copied to clipboard`);
-  } catch {
-    toast.error("Failed to copy to clipboard");
-  }
-}
-
 export function RequestReview({
   blocks,
   request,
@@ -92,18 +94,8 @@ export function RequestReview({
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-3">
-        <h3 className="text-sm font-semibold">
-          {`Request body: Parameters, ${blocks.length} MemberBundle`}
-        </h3>
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-6 px-2 text-xs"
-          onClick={() => void copy(json)}
-        >
-          <Copy aria-hidden className="size-3" />
-          Copy
-        </Button>
+        <h3>{`Request body: Parameters, ${blocks.length} MemberBundle`}</h3>
+        <CopyButton text={json} size="xs" />
       </div>
       <ClinicalTable
         data={blocks.map((block, index) => ({ block, index }))}
@@ -136,9 +128,7 @@ export function RequestReview({
                 );
               }
               const empty = emptyFieldCount(row.block);
-              return empty > 0
-                ? `${empty} empty ${empty === 1 ? "field" : "fields"}`
-                : "";
+              return empty > 0 ? emptyCountText(empty) : "";
             },
           },
         ]}

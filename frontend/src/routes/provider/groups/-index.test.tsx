@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { ComponentType, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { formatInstant } from "@/lib/clinical-formatters";
 import { Route } from "./index";
 
 vi.mock("@tanstack/react-router", () => ({
@@ -91,7 +92,9 @@ describe("Group search", () => {
       ),
     ).toBeInTheDocument();
     expect(within(row).getByText("1")).toBeInTheDocument();
-    expect(within(row).getByText("2024-12-16T10:00:00Z")).toBeInTheDocument();
+    expect(
+      within(row).getByText(formatInstant("2024-12-16T10:00:00Z")),
+    ).toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: "example-provider-nomatch-group" }),
     ).toBeInTheDocument();

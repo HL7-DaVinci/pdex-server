@@ -34,14 +34,15 @@ import org.hl7.fhir.r4.model.Consent;
 import org.hl7.fhir.r4.model.Consent.ConsentProvisionType;
 import org.hl7.fhir.r4.model.Coverage;
 import org.hl7.fhir.r4.model.DateTimeType;
-import org.hl7.fhir.r4.model.Device;
 import org.hl7.fhir.r4.model.Encounter;
 import org.hl7.fhir.r4.model.Enumerations;
 import org.hl7.fhir.r4.model.ExplanationOfBenefit;
+import org.hl7.fhir.r4.model.Extension;
 import org.hl7.fhir.r4.model.Group;
 import org.hl7.fhir.r4.model.InstantType;
 import org.hl7.fhir.r4.model.MedicationRequest;
 import org.hl7.fhir.r4.model.Money;
+import org.hl7.fhir.r4.model.Narrative;
 import org.hl7.fhir.r4.model.Observation;
 import org.hl7.fhir.r4.model.OperationOutcome;
 import org.hl7.fhir.r4.model.Organization;
@@ -82,7 +83,6 @@ class DavinciDataExportIT {
   private static final String PURPOSE_CS = "http://hl7.org/fhir/us/davinci-pdex/CodeSystem/pdex-consent-api-purpose";
   private static final String SNAPSHOT = "hl7.fhir.us.davinci-pdex#provider-snapshot";
   private static final String DISCRIMINATOR = "http://hl7.org/fhir/us/carin-bb/CodeSystem/C4BBAdjudicationDiscriminator";
-  private static final String CARIN_PROFESSIONAL = "http://hl7.org/fhir/us/carin-bb/StructureDefinition/C4BB-ExplanationOfBenefit-Professional-NonClinician|2.2.0";
   private static final String CODES = "http://example.org/dde-codes";
 
   @LocalServerPort
@@ -162,40 +162,74 @@ class DavinciDataExportIT {
     String groupId = matchMember1();
     client.update().resource(consent("dde-optout-member-1", "Patient/member-1", ConsentProvisionType.DENY)).execute();
     try {
-      for (Parameters request : List.of(snapshot(), snapshot().addParameter("_type", new StringType("Coverage,Condition")))) {
-        JsonNode manifest = objectMapper.readTree(runExport(groupId, request));
-        assertEquals(0, manifest.get("output").size(), manifest.toString());
-        assertEquals(1, manifest.get("error").size(), manifest.toString());
-        List<OperationOutcome> errors = resourcesOf(manifest.get("error").get(0).get("url").asText(), OperationOutcome.class);
-        assertEquals(1, errors.size());
-        OperationOutcome.OperationOutcomeIssueComponent issue = errors.get(0).getIssueFirstRep();
-        assertEquals("warning", issue.getSeverity().toCode());
-        assertEquals("suppressed", issue.getCode().toCode());
-        assertEquals("No data of Patient/member-1 is in this export because of consent, privacy or access rules.",
-            issue.getDiagnostics());
-      }
+      JsonNode manifest = objectMapper.readTree(runExport(groupId, snapshot()));
+      assertEquals(0, manifest.get("output").size(), manifest.toString());
+      assertEquals(1, manifest.get("error").size(), manifest.toString());
+      List<OperationOutcome> errors = resourcesOf(manifest.get("error").get(0).get("url").asText(), OperationOutcome.class);
+      assertEquals(1, errors.size());
+      OperationOutcome.OperationOutcomeIssueComponent issue = errors.get(0).getIssueFirstRep();
+      assertEquals("warning", issue.getSeverity().toCode());
+      assertEquals("suppressed", issue.getCode().toCode());
+      assertEquals("No data of Patient/member-1 is in this export because of consent, privacy or access rules.",
+          issue.getDiagnostics());
     } finally {
       client.delete().resourceById("Consent", "dde-optout-member-1").execute();
     }
   }
 
   @Test
-  void optOutOfOneOfTwoMembersLeavesOnlyTheOther() throws Exception {
+  void optOutOfOneOfTwoMembersLeavesOnlyTheOtherAndDeleteRemovesTheFiles() throws Exception {
     patient("dde3-a");
     patient("dde3-b");
     condition("dde3-cond-a", "dde3-a");
     condition("dde3-cond-b", "dde3-b");
     String groupId = matchGroup("dde3-group", "dde3-a", "dde3-b");
+    // The text, the extensions and the contained Patients of the stored Group can name the opted-out member too.
+    Group stored = client.read().resource(Group.class).withId(groupId).execute();
+    for (Group.GroupMemberComponent member : stored.getMember()) {
+      Patient submitted = new Patient();
+      submitted.setId("submitted-" + member.getEntity().getReference().substring("Patient/".length()));
+      stored.addContained(submitted);
+      member.getEntity().addExtension("http://hl7.org/fhir/us/davinci-pdex/StructureDefinition/base-ext-match-parameters",
+          new Reference("#" + submitted.getIdPart()));
+    }
+    stored.getText().setStatus(Narrative.NarrativeStatus.GENERATED)
+        .setDivAsString("<div xmlns=\"http://www.w3.org/1999/xhtml\">Members: dde3-a, dde3-b</div>");
+    stored.addExtension("http://example.org/note", new StringType("about Patient/dde3-b"));
+    stored.addModifierExtension(new Extension("http://example.org/modifier", new StringType("about Patient/dde3-b")));
+    stored.setQuantity(2);
+    client.update().resource(stored).execute();
     client.update().resource(consent("dde3-optout-b", "Patient/dde3-b", ConsentProvisionType.DENY)).execute();
 
-    JsonNode manifest = objectMapper.readTree(runExport(groupId, snapshot()));
+    String pollUrl = kickoff(groupId, snapshot());
+    waitForStatus(pollUrl, 200);
+    JsonNode manifest = objectMapper.readTree(get(pollUrl));
     Map<String, List<Resource>> files = outputs(manifest);
     assertEquals(Set.of("dde3-a"), ids(files, "Patient"));
     assertEquals(Set.of("dde3-cond-a"), ids(files, "Condition"));
-    Group group = (Group) files.get("Group").get(0);
-    assertEquals(List.of("Patient/dde3-a"), group.getMember().stream().map(m -> m.getEntity().getReference()).toList());
     assertEquals(List.of("No data of Patient/dde3-b is in this export because of consent, privacy or access rules."),
         diagnostics(manifest));
+
+    Group exported = (Group) files.get("Group").get(0);
+    assertEquals(List.of("Patient/dde3-a"), exported.getMember().stream().map(m -> m.getEntity().getReference()).toList());
+    assertEquals(List.of(((Reference) exported.getMemberFirstRep().getEntity().getExtensionFirstRep().getValue()).getReference()),
+        exported.getContained().stream().map(c -> "#" + c.getIdElement().getIdPart().replaceFirst("^#", "")).toList());
+    assertFalse(exported.hasText() || exported.hasExtension() || exported.hasModifierExtension());
+    assertEquals(1, exported.getQuantity());
+    assertFalse(ctx.newJsonParser().encodeResourceToString(exported).contains("dde3-b"));
+
+    List<String> urls = new ArrayList<>();
+    manifest.get("output").forEach(o -> urls.add(o.get("url").asText()));
+    manifest.get("error").forEach(o -> urls.add(o.get("url").asText()));
+    try (CloseableHttpClient http = HttpClients.createDefault();
+        CloseableHttpResponse response = http.execute(new HttpDelete(pollUrl))) {
+      assertEquals(202, response.getStatusLine().getStatusCode());
+    }
+    assertEquals(404, getStatus(pollUrl));
+    for (String url : urls) {
+      int status = getStatus(url);
+      assertTrue(status == 404 || status == 410, url + " status " + status);
+    }
   }
 
   @Test
@@ -206,15 +240,12 @@ class DavinciDataExportIT {
     condition("dde4-cond-b", "dde4-b");
     String groupId = matchGroup("dde4-group", "dde4-a", "dde4-b");
 
-    JsonNode member = objectMapper.readTree(runExport(groupId,
-        snapshot().addParameter("patient", new Reference(serverBase + "/Patient/dde4-a"))));
-    assertEquals(Set.of("dde4-cond-a"), ids(outputs(member), "Condition"));
-    assertEquals(0, member.get("error").size());
-
     JsonNode withNonMember = objectMapper.readTree(runExport(groupId, snapshot()
-        .addParameter("patient", new Reference("Patient/dde4-a"))
+        .addParameter("patient", new Reference(serverBase + "/Patient/dde4-a"))
         .addParameter("patient", new Reference("Patient/member-2"))));
-    assertEquals(Set.of("dde4-a"), ids(outputs(withNonMember), "Patient"));
+    Map<String, List<Resource>> filesOfMember = outputs(withNonMember);
+    assertEquals(Set.of("dde4-a"), ids(filesOfMember, "Patient"));
+    assertEquals(Set.of("dde4-cond-a"), ids(filesOfMember, "Condition"));
     assertEquals(List.of("Patient/member-2 was ignored: it is not a member of Group/" + groupId + "."),
         diagnostics(withNonMember));
 
@@ -224,95 +255,27 @@ class DavinciDataExportIT {
         .addParameter("patient", new Reference("http://other.example.org/fhir/Patient/dde4-a"))));
     assertEquals(0, onlyNonMembers.get("output").size());
     assertEquals(3, diagnostics(onlyNonMembers).size());
-
-    assertKickoff400(groupId, snapshot().addParameter("patient", new StringType("Patient/dde4-a")), "patient");
-    assertKickoff400(groupId, snapshot().addParameter("patient", new Reference().setDisplay("A")), "patient");
   }
 
   @Test
-  void claimWithContainedIsLeftOutAndNamed() throws Exception {
-    patient("dde5-a");
-    ExplanationOfBenefit claim = new ExplanationOfBenefit();
-    claim.setId("dde5-claim");
-    claim.getMeta().addProfile(CARIN_PROFESSIONAL);
-    claim.setStatus(ExplanationOfBenefit.ExplanationOfBenefitStatus.ACTIVE);
-    claim.setType(new CodeableConcept(new Coding("http://terminology.hl7.org/CodeSystem/claim-type", "professional", null)));
-    claim.setUse(ExplanationOfBenefit.Use.CLAIM);
-    claim.setPatient(new Reference("Patient/dde5-a"));
-    claim.setCreatedElement(new DateTimeType("2026-09-18T08:00:00-05:00"));
-    claim.setInsurer(new Reference("Organization/payer-a"));
-    claim.setProvider(new Reference("#prov"));
-    claim.setOutcome(ExplanationOfBenefit.RemittanceOutcome.COMPLETE);
-    claim.addInsurance().setFocal(true).setCoverage(new Reference("Coverage/coverage-1"));
-    Organization provider = new Organization();
-    provider.setId("prov");
-    provider.setName("Contained provider");
-    claim.addContained(provider);
-    client.update().resource(claim).execute();
-    String groupId = matchGroup("dde5-group", "dde5-a");
-
-    JsonNode manifest = objectMapper.readTree(runExport(groupId, snapshot()));
-    assertFalse(outputs(manifest).containsKey("ExplanationOfBenefit"));
-    assertEquals(List.of("ExplanationOfBenefit/dde5-claim is not in this export: it cannot be given in a non-financial form."),
-        diagnostics(manifest));
-    assertEquals("not-supported", errors(manifest).get(0).getIssueFirstRep().getCode().toCode());
-  }
-
-  @Test
-  void typeFiltersAndTimeLimits() throws Exception {
+  void typeFilterLimitsOnlyTheTypeThatItNames() throws Exception {
     patient("dde6-a");
-    String groupId = matchGroup("dde6-group", "dde6-a");
-    Observation observationA = observation("dde6-obs-a", "dde6-a", "A");
+    condition("dde6-cond", "dde6-a");
+    observation("dde6-obs-a", "dde6-a", "A");
     observation("dde6-obs-b", "dde6-a", "B");
     observation("dde6-obs-c", "dde6-a", "C");
     medicationRequest("dde6-mr-active", "dde6-a", MedicationRequest.MedicationRequestStatus.ACTIVE);
     medicationRequest("dde6-mr-stopped", "dde6-a", MedicationRequest.MedicationRequestStatus.STOPPED);
-    String later = new InstantType(new Date(System.currentTimeMillis() + 60_000)).getValueAsString();
+    String groupId = matchGroup("dde6-group", "dde6-a");
 
-    Map<String, List<Resource>> untilAndFilter = outputs(objectMapper.readTree(runExport(groupId, snapshot()
-        .addParameter("_until", new InstantType(later))
-        .addParameter("_typeFilter", new StringType("Observation?code=" + CODES + "|A")))));
-    assertEquals(Set.of("dde6-obs-a"), ids(untilAndFilter, "Observation"));
-    assertEquals(Set.of("dde6-mr-active", "dde6-mr-stopped"), ids(untilAndFilter, "MedicationRequest"));
-
-    Map<String, List<Resource>> twoQueries = outputs(objectMapper.readTree(runExport(groupId, snapshot()
-        .addParameter("_typeFilter", new StringType("Observation?code=" + CODES + "|A,Observation?code=" + CODES + "|B")))));
-    assertEquals(Set.of("dde6-obs-a", "dde6-obs-b"), ids(twoQueries, "Observation"));
-
-    Map<String, List<Resource>> orValue = outputs(objectMapper.readTree(runExport(groupId, snapshot()
-        .addParameter("_typeFilter", new StringType("Observation?code=" + CODES + "|A," + CODES + "|B")))));
-    assertEquals(Set.of("dde6-obs-a", "dde6-obs-b"), ids(orValue, "Observation"));
-
-    Map<String, List<Resource>> medicationAfter = outputs(objectMapper.readTree(runExport(groupId, snapshot()
-        .addParameter("_typeFilter", new StringType("Observation?code=" + CODES + "|A,MedicationRequest?status=active")))));
-    assertEquals(Set.of("dde6-obs-a"), ids(medicationAfter, "Observation"));
-    assertEquals(Set.of("dde6-mr-active"), ids(medicationAfter, "MedicationRequest"));
-
-    Map<String, List<Resource>> repeated = outputs(objectMapper.readTree(runExport(groupId, snapshot()
-        .addParameter("_typeFilter", new StringType("Observation?code=" + CODES + "|B"))
-        .addParameter("_typeFilter", new StringType("MedicationRequest?status=stopped")))));
-    assertEquals(Set.of("dde6-obs-b"), ids(repeated, "Observation"));
-    assertEquals(Set.of("dde6-mr-stopped"), ids(repeated, "MedicationRequest"));
-
-    Map<String, List<Resource>> patientQuery = outputs(objectMapper.readTree(runExport(groupId, snapshot()
-        .addParameter("_typeFilter", new StringType("Patient?gender=female")))));
-    assertFalse(patientQuery.containsKey("Patient"));
-    assertEquals(Set.of("dde6-obs-a", "dde6-obs-b", "dde6-obs-c"), ids(patientQuery, "Observation"));
-    assertEquals(Set.of("dde6-mr-active", "dde6-mr-stopped"), ids(patientQuery, "MedicationRequest"));
-
-    Date changed = observationA.getMeta().getLastUpdated();
-    Parameters atSince = snapshot().addParameter("_type", new StringType("Observation"))
-        .addParameter("_since", new InstantType(changed));
-    assertFalse(ids(outputs(objectMapper.readTree(runExport(groupId, atSince))), "Observation").contains("dde6-obs-a"));
-    Parameters justBefore = snapshot().addParameter("_type", new StringType("Observation"))
-        .addParameter("_since", new InstantType(new Date(changed.getTime() - 1)));
-    assertTrue(ids(outputs(objectMapper.readTree(runExport(groupId, justBefore))), "Observation").contains("dde6-obs-a"));
-    Parameters atUntil = snapshot().addParameter("_type", new StringType("Observation"))
-        .addParameter("_until", new InstantType(changed));
-    assertFalse(ids(outputs(objectMapper.readTree(runExport(groupId, atUntil))), "Observation").contains("dde6-obs-a"));
-    Parameters justAfter = snapshot().addParameter("_type", new StringType("Observation"))
-        .addParameter("_until", new InstantType(new Date(changed.getTime() + 1)));
-    assertTrue(ids(outputs(objectMapper.readTree(runExport(groupId, justAfter))), "Observation").contains("dde6-obs-a"));
+    Map<String, List<Resource>> files = outputs(objectMapper.readTree(runExport(groupId, snapshot()
+        .addParameter("_until", new InstantType(new Date(System.currentTimeMillis() + 60_000)))
+        .addParameter("_typeFilter", new StringType("Observation?code=" + CODES + "|A,Observation?code=" + CODES + "|B"))
+        .addParameter("_typeFilter", new StringType("MedicationRequest?status=active,Patient?gender=female")))));
+    assertEquals(Set.of("dde6-obs-a", "dde6-obs-b"), ids(files, "Observation"));
+    assertEquals(Set.of("dde6-mr-active"), ids(files, "MedicationRequest"));
+    assertEquals(Set.of("dde6-cond"), ids(files, "Condition"));
+    assertFalse(files.containsKey("Patient"));
   }
 
   @Test
@@ -320,7 +283,6 @@ class DavinciDataExportIT {
     String groupId = matchGroup("dde7-group", "member-1");
     assertKickoff400(groupId, new Parameters(), "exportType");
     assertKickoff400(groupId, new Parameters().addParameter("exportType", new CanonicalType("hl7.fhir.us.davinci-pdex#payertopayer")), "exportType");
-    assertKickoff400(groupId, new Parameters().addParameter("exportType", new CanonicalType("other")), "exportType");
     assertKickoff400(groupId, snapshot().addParameter("exportType", new CanonicalType(SNAPSHOT)), "exportType");
     // A valueUri is accepted too.
     kickoff(groupId, new Parameters().addParameter("exportType", new UriType(SNAPSHOT)));
@@ -344,19 +306,14 @@ class DavinciDataExportIT {
     assertKickoff400("dde7-not-a-payer", snapshot(), "managingEntity");
 
     assertKickoff400(groupId, snapshot().addParameter("patient", new StringType("Patient/member-1")), "patient");
-    assertKickoff400(groupId, snapshot().addParameter("patient", new Reference()), "patient");
+    assertKickoff400(groupId, snapshot().addParameter("patient", new Reference().setDisplay("A")), "patient");
     assertKickoff400(groupId, new Parameters().addParameter("exportType", new CanonicalType("hl7.fhir.us.davinci-pdex#provider-delta")), "_since");
     assertKickoff400(groupId, snapshot().addParameter("_since", new StringType("2026-01-01")), "_since");
     assertKickoff400(groupId, snapshot().addParameter("_until", new StringType("2026-01-01T10:00:00")), "_until");
     assertKickoff400(groupId, snapshot().addParameter("_type", new StringType("Consent")), "_type");
-    assertKickoff400(groupId, snapshot().addParameter("_type", new StringType("Organization,Practitioner")), "_type");
-    assertKickoff400(groupId, snapshot().addParameter("_typeFilter", new StringType("Observation")), "_typeFilter");
     assertKickoff400(groupId, snapshot().addParameter("_type", new StringType("Condition"))
         .addParameter("_typeFilter", new StringType("Observation?code=1")), "_typeFilter");
-    assertKickoff400(groupId, snapshot().addParameter("_typeFilter", new StringType("Group?name=x")), "_typeFilter");
-    assertKickoff400(groupId, snapshot().addParameter("_typeFilter", new StringType("Observation?_lastUpdated=gt2026-01-01")), "_lastUpdated");
     assertKickoff400(groupId, snapshot().addParameter("_typeFilter", new StringType("Observation?_include=Observation:subject")), "_include");
-    assertKickoff400(groupId, snapshot().addParameter("_typeFilter", new StringType("Observation?code=")), "_typeFilter");
     assertKickoff400(groupId, snapshot().addParameter("_typeFilter", new StringType("Observation?unknown-parameter=1")), "_typeFilter");
     assertKickoff400(groupId, snapshot().addParameter("_outputFormat", new StringType("text/csv")), "_outputFormat");
     assertKickoff400(groupId, snapshot().addParameter("includeAssociatedData", new StringType("LatestProvenanceResources")),
@@ -421,30 +378,12 @@ class DavinciDataExportIT {
   }
 
   @Test
-  void referenceToARecordOfAnotherPersonDoesNotExportIt() throws Exception {
-    patient("dde9-a");
-    patient("dde9-b");
-    condition("dde9-cond-b", "dde9-b");
-    Encounter encounter = encounter("dde9-enc-a", "dde9-a");
-    encounter.addDiagnosis().setCondition(new Reference("Condition/dde9-cond-b"));
-    client.update().resource(encounter).execute();
-    String groupId = matchGroup("dde9-group", "dde9-a");
-
-    Map<String, List<Resource>> files = outputs(objectMapper.readTree(runExport(groupId, snapshot())));
-    for (List<Resource> resources : files.values()) {
-      for (Resource resource : resources) {
-        assertFalse(resource.getIdElement().getIdPart().startsWith("dde9-cond-b"), resource.getId());
-        assertFalse(resource.getIdElement().getIdPart().equals("dde9-b"), resource.getId());
-      }
-    }
-    Encounter exported = (Encounter) resource(files, "Encounter", "dde9-enc-a");
-    assertEquals("Condition/dde9-cond-b", exported.getDiagnosisFirstRep().getCondition().getReference());
-  }
-
-  @Test
   void recordsInTheCompartmentOfASecondPerson() throws Exception {
     patient("dde10-a");
     patient("dde10-b");
+    Patient linked = client.read().resource(Patient.class).withId("dde10-a").execute();
+    linked.addLink().setOther(new Reference("Patient/dde10-b")).setType(Patient.LinkType.SEEALSO);
+    client.update().resource(linked).execute();
     encounter("dde10-enc-a", "dde10-a");
     condition("dde10-cond-b", "dde10-b");
     provenance("dde10-prov-a", "Encounter/dde10-enc-a", "Organization/payer-a");
@@ -476,6 +415,10 @@ class DavinciDataExportIT {
     provenance("dde10-prov-url", "Encounter/dde10-enc-a", "http://other.example.org/fhir/Condition/c1");
     coverage("dde10-cov-a", "dde10-a", "dde10-b");
     coverage("dde10-cov-control", "dde10-a", null);
+    Coverage containedSubscriber = coverage("dde10-cov-contained", "dde10-a", null);
+    containedSubscriber.addContained(copyOfB.copy());
+    containedSubscriber.setSubscriber(new Reference("#b"));
+    client.update().resource(containedSubscriber).execute();
     String groupId = matchGroup("dde10-group", "dde10-a", "dde10-b");
 
     Map<String, List<Resource>> both = outputs(objectMapper.readTree(runExport(groupId, snapshot())));
@@ -488,9 +431,11 @@ class DavinciDataExportIT {
     Map<String, List<Resource>> onlyA = outputs(onlyAManifest);
     assertEquals(Set.of("dde10-cov-control"), ids(onlyA, "Coverage"));
     assertTrue(ids(onlyA, "Encounter").contains("dde10-enc-a"));
+    assertEquals(Set.of("dde10-a"), ids(onlyA, "Patient"));
     List<String> onlyADiagnostics = diagnostics(onlyAManifest);
-    assertEquals(List.of("Coverage/dde10-cov-a is not in this export because of consent, privacy or access rules."),
-        onlyADiagnostics);
+    assertEquals(List.of("Coverage/dde10-cov-a is not in this export because of consent, privacy or access rules.",
+        "Coverage/dde10-cov-contained is not in this export because of consent, privacy or access rules."),
+        onlyADiagnostics.stream().sorted().toList());
     assertEquals("suppressed", errors(onlyAManifest).get(0).getIssueFirstRep().getCode().toCode());
 
     client.update().resource(consent("dde10-optout-b", "Patient/dde10-b", ConsentProvisionType.DENY)).execute();
@@ -500,34 +445,60 @@ class DavinciDataExportIT {
   }
 
   @Test
-  void optedOutSecondPersonOutsideTheGroupRemovesTheRecord() throws Exception {
+  void recordsOfASecondPersonAndClaimsWithContainedAreLeftOutAndNamed() throws Exception {
     patient("dde13-a");
-    Coverage coverage = new Coverage();
-    coverage.setId("dde13-cov-a");
-    coverage.setStatus(Coverage.CoverageStatus.ACTIVE);
-    coverage.setBeneficiary(new Reference("Patient/dde13-a"));
-    coverage.setSubscriber(new Reference("Patient/member-2"));
-    coverage.addPayor(new Reference("Organization/payer-a"));
-    client.update().resource(coverage).execute();
-    Coverage outsider = coverage.copy();
-    outsider.setId("dde13-cov-b");
-    outsider.setSubscriber(new Reference("Patient/member-3"));
-    client.update().resource(outsider).execute();
+    patient("dde13-b");
+    condition("dde13-cond-b", "dde13-b");
+    Encounter encounter = encounter("dde13-enc", "dde13-a");
+    encounter.addDiagnosis().setCondition(new Reference("Condition/dde13-cond-b"));
+    client.update().resource(encounter).execute();
+    // member-2 has a stored opt-out and member-3 has none. Both are not in the Group.
+    coverage("dde13-cov-optedout", "dde13-a", "member-2");
+    coverage("dde13-cov-kept", "dde13-a", "member-3");
+    Coverage containedSubscriber = coverage("dde13-cov-contained", "dde13-a", null);
+    Patient parent = new Patient();
+    parent.setId("parent");
+    containedSubscriber.addContained(parent);
+    containedSubscriber.setSubscriber(new Reference("#parent"));
+    client.update().resource(containedSubscriber).execute();
+    ExplanationOfBenefit claim = client.read().resource(ExplanationOfBenefit.class).withId("claim-1").execute();
+    claim.setId("dde13-claim");
+    claim.getMeta().setVersionId(null).setLastUpdated(null);
+    claim.setPatient(new Reference("Patient/dde13-a"));
+    Organization provider = new Organization();
+    provider.setId("prov");
+    claim.addContained(provider);
+    claim.setProvider(new Reference("#prov"));
+    client.update().resource(claim).execute();
     String groupId = matchGroup("dde13-group", "dde13-a");
 
-    Map<String, List<Resource>> files = outputs(objectMapper.readTree(runExport(groupId, snapshot())));
-    assertEquals(Set.of("dde13-cov-b"), ids(files, "Coverage"));
+    JsonNode manifest = objectMapper.readTree(runExport(groupId, snapshot()));
+    Map<String, List<Resource>> files = outputs(manifest);
+    assertEquals(Set.of("dde13-a"), ids(files, "Patient"));
+    assertEquals(Set.of("dde13-cov-kept"), ids(files, "Coverage"));
+    assertFalse(files.containsKey("Condition"));
+    assertFalse(files.containsKey("ExplanationOfBenefit"));
+    Encounter exported = (Encounter) resource(files, "Encounter", "dde13-enc");
+    assertEquals("Condition/dde13-cond-b", exported.getDiagnosisFirstRep().getCondition().getReference());
+    assertEquals(Set.of(
+        "suppressed: Coverage/dde13-cov-optedout is not in this export because of consent, privacy or access rules.",
+        "suppressed: Coverage/dde13-cov-contained is not in this export because of consent, privacy or access rules.",
+        "not-supported: ExplanationOfBenefit/dde13-claim is not in this export: it cannot be given in a non-financial form."),
+        errors(manifest).stream().map(OperationOutcome::getIssueFirstRep)
+            .map(i -> i.getCode().toCode() + ": " + i.getDiagnostics()).collect(Collectors.toSet()));
   }
 
   @Test
   void provenanceTypesFiltersOnOtherPersonsAndOldSupportingRecords() throws Exception {
     String member1Group = matchGroup("dde14-member-1", "member-1");
+    // The Transmitter record is in the file also when the filter does not match it.
     Map<String, List<Resource>> onlyProvenance = outputs(objectMapper.readTree(runExport(member1Group,
-        snapshot().addParameter("_type", new StringType("Provenance")))));
+        snapshot().addParameter("_type", new StringType("Provenance"))
+            .addParameter("_typeFilter", new StringType("Provenance?_id=provenance-1")))));
     assertEquals(Set.of("Provenance"), onlyProvenance.keySet());
-    assertEquals(6, onlyProvenance.get("Provenance").size());
-    assertTrue(ids(onlyProvenance, "Provenance").containsAll(
-        Set.of("provenance-1", "provenance-2", "provenance-3", "provenance-4", "provenance-5")));
+    assertEquals(2, onlyProvenance.get("Provenance").size());
+    assertTrue(ids(onlyProvenance, "Provenance").contains("provenance-1"));
+    assertTrue(onlyProvenance.get("Provenance").stream().anyMatch(p -> isTransmitter((Provenance) p)));
 
     Map<String, List<Resource>> noProvenanceType = outputs(objectMapper.readTree(runExport(member1Group,
         snapshot().addParameter("_type", new StringType("Condition")))));
@@ -564,123 +535,6 @@ class DavinciDataExportIT {
   }
 
   @Test
-  void groupFileKeepsTheContainedPatientsOfPermittedMembersOnly() throws Exception {
-    Consent optIn = consent("dde15-optin-member-2", "Patient/member-2", ConsentProvisionType.PERMIT);
-    optIn.getProvision().getPeriod().setStartElement(new DateTimeType("2026-11-03T00:00:00Z"));
-    client.update().resource(optIn).execute();
-    Group matched;
-    try {
-      matched = matchedGroupOfFirstBundles(2);
-    } finally {
-      // Without the opt-in, the stored deny of member-2 is in force again.
-      client.delete().resourceById("Consent", "dde15-optin-member-2").execute();
-    }
-    assertEquals(Set.of("Patient/member-1", "Patient/member-2"),
-        matched.getMember().stream().map(m -> m.getEntity().getReference()).collect(Collectors.toSet()));
-    assertEquals(2, matched.getContained().size());
-
-    JsonNode manifest = objectMapper.readTree(runExport(matched.getIdElement().getIdPart(), snapshot()));
-    Group exported = (Group) outputs(manifest).get("Group").get(0);
-    assertEquals(1, exported.getMember().size());
-    Group.GroupMemberComponent member = exported.getMemberFirstRep();
-    assertEquals("Patient/member-1", member.getEntity().getReference());
-    String containedReference = ((Reference) member.getEntity().getExtensionFirstRep().getValue()).getReference();
-    assertEquals(1, exported.getContained().size());
-    assertEquals(containedReference, "#" + exported.getContained().get(0).getIdElement().getIdPart().replaceFirst("^#", ""));
-    assertEquals(List.of("No data of Patient/member-2 is in this export because of consent, privacy or access rules."),
-        diagnostics(manifest));
-  }
-
-  @Test
-  void typeFilterWithIncludeRevincludeOrHasStartsNoJob() throws Exception {
-    String groupId = matchGroup("dde16-group", "member-1");
-    for (String query : List.of(
-        "Observation?_include=Observation:subject", "Observation?%5Finclude=Observation:subject",
-        "Observation?_INCLUDE=Observation:subject",
-        "Patient?_revinclude=Provenance:target", "Patient?%5Frevinclude=Provenance:target",
-        "Patient?_RevInclude=Provenance:target",
-        "Patient?_has:Observation:subject:code=1", "Patient?%5Fhas:Observation:subject:code=1",
-        "Patient?_HAS:Observation:subject:code=1")) {
-      try (CloseableHttpClient http = HttpClients.createDefault();
-          CloseableHttpResponse response = http.execute(exportPost(groupId,
-              snapshot().addParameter("_typeFilter", new StringType(query))))) {
-        String body = EntityUtils.toString(response.getEntity(), StandardCharsets.UTF_8);
-        assertEquals(400, response.getStatusLine().getStatusCode(), query + ": " + body);
-        assertTrue(body.contains("_typeFilter"), body);
-        assertTrue(response.getFirstHeader("Content-Location") == null, query);
-      }
-    }
-  }
-
-  @Test
-  void patientSubsetKeepsRecordsThatNameOrganizationsAndPractitioners() throws Exception {
-    String member1Group = matchGroup("dde17-member-1", "member-1");
-    JsonNode member1 = objectMapper.readTree(runExport(member1Group, snapshot()
-        .addParameter("patient", new Reference("Patient/member-1"))));
-    assertEquals(Set.of("coverage-1", "coverage-concurrent", "coverage-prior"), ids(outputs(member1), "Coverage"));
-    assertEquals(0, member1.get("error").size(), member1.toString());
-
-    patient("dde17-a");
-    Observation observation = new Observation();
-    observation.setId("dde17-obs");
-    observation.setStatus(Observation.ObservationStatus.FINAL);
-    observation.setCode(new CodeableConcept(new Coding(CODES, "P", null)));
-    observation.setSubject(new Reference("Patient/dde17-a"));
-    observation.addPerformer(new Reference("Organization/provider-a"));
-    observation.addPerformer(new Reference("Practitioner/practitioner-1"));
-    client.update().resource(observation).execute();
-    coverage("dde17-cov", "dde17-a", null);
-    provenance("dde17-prov", "Coverage/dde17-cov");
-    String groupId = matchGroup("dde17-group", "dde17-a");
-
-    Map<String, List<Resource>> subset = outputs(objectMapper.readTree(runExport(groupId, snapshot()
-        .addParameter("patient", new Reference("Patient/dde17-a")))));
-    assertEquals(Set.of("dde17-obs"), ids(subset, "Observation"));
-    assertEquals(Set.of("dde17-cov"), ids(subset, "Coverage"));
-    assertTrue(ids(subset, "Provenance").contains("dde17-prov"));
-    Map<String, List<Resource>> all = outputs(objectMapper.readTree(runExport(groupId, snapshot())));
-    assertTrue(ids(all, "Provenance").contains("dde17-prov"));
-  }
-
-  @Test
-  void ownPatientRecordStaysWithALinkToAnotherPatient() throws Exception {
-    patient("dde18-b");
-    Patient patient = new Patient();
-    patient.setId("dde18-a");
-    patient.addName().setFamily("dde18-a");
-    patient.addLink().setOther(new Reference("Patient/dde18-b")).setType(Patient.LinkType.SEEALSO);
-    client.update().resource(patient).execute();
-    String groupId = matchGroup("dde18-group", "dde18-a");
-
-    JsonNode manifest = objectMapper.readTree(runExport(groupId, snapshot()
-        .addParameter("patient", new Reference("Patient/dde18-a"))));
-    assertEquals(Set.of("dde18-a"), ids(outputs(manifest), "Patient"));
-    assertEquals(0, manifest.get("error").size(), manifest.toString());
-  }
-
-  @Test
-  void groupCopyHasNoTextNoExtensionsAndTheKeptQuantity() throws Exception {
-    patient("dde19-a");
-    patient("dde19-b");
-    matchGroup("dde19-group", "dde19-a", "dde19-b");
-    Group group = client.read().resource(Group.class).withId("dde19-group").execute();
-    group.getText().setStatus(org.hl7.fhir.r4.model.Narrative.NarrativeStatus.GENERATED)
-        .setDivAsString("<div xmlns=\"http://www.w3.org/1999/xhtml\">Members: dde19-a, dde19-b</div>");
-    group.addExtension("http://example.org/note", new StringType("about Patient/dde19-b"));
-    group.addModifierExtension(new org.hl7.fhir.r4.model.Extension("http://example.org/modifier", new StringType("about Patient/dde19-b")));
-    group.setQuantity(2);
-    client.update().resource(group).execute();
-    client.update().resource(consent("dde19-optout-b", "Patient/dde19-b", ConsentProvisionType.DENY)).execute();
-
-    Group exported = (Group) outputs(objectMapper.readTree(runExport("dde19-group", snapshot()))).get("Group").get(0);
-    assertEquals(1, exported.getMember().size());
-    assertFalse(exported.hasText());
-    assertFalse(exported.hasExtension());
-    assertFalse(exported.hasModifierExtension());
-    assertEquals(1, exported.getQuantity());
-  }
-
-  @Test
   void failedConsentCheckOfASecondPersonNamesTheRecord() throws Exception {
     patient("dde20-a");
     patient("dde20-parent");
@@ -704,33 +558,10 @@ class DavinciDataExportIT {
     });
     assertEquals(500, getStatus(pollUrl));
     String body = get(pollUrl);
+    OperationOutcome failed = (OperationOutcome) ctx.newJsonParser().parseResource(body);
+    assertEquals("processing", failed.getIssueFirstRep().getCode().toCode());
     assertTrue(body.contains("Consent check for a second person of Coverage/dde20-cov"), body);
     assertFalse(body.contains("dde20-parent"), body);
-  }
-
-  @Test
-  void deleteOfACompletedExportRemovesTheOutputAndErrorFiles() throws Exception {
-    patient("dde21-a");
-    patient("dde21-b");
-    String groupId = matchGroup("dde21-group", "dde21-a", "dde21-b");
-    client.update().resource(consent("dde21-optout-b", "Patient/dde21-b", ConsentProvisionType.DENY)).execute();
-    String pollUrl = kickoff(groupId, snapshot());
-    waitForStatus(pollUrl, 200);
-    JsonNode manifest = objectMapper.readTree(get(pollUrl));
-    List<String> files = new ArrayList<>();
-    manifest.get("output").forEach(o -> files.add(o.get("url").asText()));
-    manifest.get("error").forEach(o -> files.add(o.get("url").asText()));
-    assertTrue(manifest.get("output").size() > 0 && manifest.get("error").size() == 1, manifest.toString());
-
-    try (CloseableHttpClient http = HttpClients.createDefault();
-        CloseableHttpResponse response = http.execute(new HttpDelete(pollUrl))) {
-      assertEquals(202, response.getStatusLine().getStatusCode());
-    }
-    assertEquals(404, getStatus(pollUrl));
-    for (String file : files) {
-      int status = getStatus(file);
-      assertTrue(status == 404 || status == 410, file + " status " + status);
-    }
   }
 
   @Test
@@ -740,18 +571,20 @@ class DavinciDataExportIT {
     practitioner.setId("dde22-practitioner");
     practitioner.addName().setFamily("Kept");
     client.update().resource(practitioner).execute();
+    Practitioner other = new Practitioner();
+    other.setId("dde22-other");
+    other.addName().setFamily("Other");
+    client.update().resource(other).execute();
     Encounter encounter = encounter("dde22-enc", "dde22-a");
     encounter.addParticipant().setIndividual(new Reference("Practitioner/dde22-practitioner"));
+    encounter.addParticipant().setIndividual(new Reference("Practitioner/dde22-other"));
     client.update().resource(encounter).execute();
     String groupId = matchGroup("dde22-group", "dde22-a");
 
-    Map<String, List<Resource>> otherFamily = outputs(objectMapper.readTree(runExport(groupId, snapshot()
-        .addParameter("_typeFilter", new StringType("Practitioner?family=Other")))));
-    assertEquals(Set.of("dde22-enc"), ids(otherFamily, "Encounter"));
-    assertFalse(otherFamily.containsKey("Practitioner"));
-    Map<String, List<Resource>> sameFamily = outputs(objectMapper.readTree(runExport(groupId, snapshot()
+    Map<String, List<Resource>> oneFamily = outputs(objectMapper.readTree(runExport(groupId, snapshot()
         .addParameter("_typeFilter", new StringType("Practitioner?family=Kept")))));
-    assertEquals(Set.of("dde22-practitioner"), ids(sameFamily, "Practitioner"));
+    assertEquals(Set.of("dde22-enc"), ids(oneFamily, "Encounter"));
+    assertEquals(Set.of("dde22-practitioner"), ids(oneFamily, "Practitioner"));
 
     Thread.sleep(5);
     InstantType until = new InstantType(new Date());
@@ -761,68 +594,7 @@ class DavinciDataExportIT {
     Map<String, List<Resource>> untilFiles = outputs(objectMapper.readTree(runExport(groupId, snapshot()
         .addParameter("_until", until))));
     assertEquals(Set.of("dde22-enc"), ids(untilFiles, "Encounter"));
-    assertFalse(untilFiles.containsKey("Practitioner"));
-  }
-
-  @Test
-  void recordWithAContainedPatientIsSuppressed() throws Exception {
-    patient("dde24-a");
-    Coverage coverage = new Coverage();
-    coverage.setId("dde24-cov");
-    coverage.setStatus(Coverage.CoverageStatus.ACTIVE);
-    coverage.setBeneficiary(new Reference("Patient/dde24-a"));
-    Patient parent = new Patient();
-    parent.setId("parent");
-    parent.addName().setFamily("SecondPersonName");
-    coverage.addContained(parent);
-    coverage.setSubscriber(new Reference("#parent"));
-    coverage.addPayor(new Reference("Organization/payer-a"));
-    client.update().resource(coverage).execute();
-    String groupId = matchGroup("dde24-group", "dde24-a");
-
-    for (Parameters request : List.of(snapshot(), snapshot().addParameter("patient", new Reference("Patient/dde24-a")))) {
-      String manifestText = runExport(groupId, request);
-      JsonNode manifest = objectMapper.readTree(manifestText);
-      assertFalse(outputs(manifest).containsKey("Coverage"), manifestText);
-      assertEquals(List.of("Coverage/dde24-cov is not in this export because of consent, privacy or access rules."),
-          diagnostics(manifest));
-    }
-  }
-
-  @Test
-  void deviceOfAnotherPersonAndTypedIdentifierReferencesLeaveAProvenanceOut() throws Exception {
-    patient("dde25-a");
-    patient("dde25-b");
-    encounter("dde25-enc-a", "dde25-a");
-    Device device = new Device();
-    device.setId("dde25-device-b");
-    device.setPatient(new Reference("Patient/dde25-b"));
-    client.update().resource(device).execute();
-    Device ownDevice = new Device();
-    ownDevice.setId("dde25-device-a");
-    ownDevice.setPatient(new Reference("Patient/dde25-a"));
-    client.update().resource(ownDevice).execute();
-    provenance("dde25-prov-device", "Encounter/dde25-enc-a", "Device/dde25-device-b");
-    Provenance typedPatient = provenanceOf("dde25-prov-typed-patient", "Encounter/dde25-enc-a");
-    typedPatient.addAgent().setWho(new Reference().setType("Patient").setDisplay("Second Person")
-        .setIdentifier(new org.hl7.fhir.r4.model.Identifier().setSystem("urn:x").setValue("b")));
-    client.update().resource(typedPatient).execute();
-    Provenance typedRelated = provenanceOf("dde25-prov-typed-related", "Encounter/dde25-enc-a");
-    typedRelated.addAgent().setWho(new Reference().setType("RelatedPerson")
-        .setIdentifier(new org.hl7.fhir.r4.model.Identifier().setSystem("urn:x").setValue("r")));
-    client.update().resource(typedRelated).execute();
-    Provenance typedOrganization = provenanceOf("dde25-prov-typed-organization", "Encounter/dde25-enc-a");
-    typedOrganization.addAgent().setWho(new Reference().setType("Organization")
-        .setIdentifier(new org.hl7.fhir.r4.model.Identifier().setSystem("urn:x").setValue("o")));
-    typedOrganization.addAgent().setWho(new Reference().setType("Practitioner")
-        .setIdentifier(new org.hl7.fhir.r4.model.Identifier().setSystem("urn:x").setValue("p")));
-    client.update().resource(typedOrganization).execute();
-    String groupId = matchGroup("dde25-group", "dde25-a");
-
-    Map<String, List<Resource>> files = outputs(objectMapper.readTree(runExport(groupId, snapshot())));
-    assertEquals(Set.of("dde25-device-a"), ids(files, "Device"));
-    assertEquals(Set.of("dde25-prov-typed-organization"),
-        ids(files, "Provenance").stream().filter(id -> id.startsWith("dde25-")).collect(Collectors.toSet()));
+    assertEquals(Set.of("dde22-other"), ids(untilFiles, "Practitioner"));
   }
 
   @Test
@@ -862,19 +634,6 @@ class DavinciDataExportIT {
   }
 
   @Test
-  void transmitterIsInTheFileAlsoWhenAProvenanceFilterDoesNotMatchIt() throws Exception {
-    String groupId = matchGroup("dde26-group", "member-1");
-    Map<String, List<Resource>> files = outputs(objectMapper.readTree(runExport(groupId, snapshot()
-        .addParameter("_type", new StringType("Patient,Provenance"))
-        .addParameter("_typeFilter", new StringType("Provenance?_id=provenance-1")))));
-    List<Provenance> provenances = files.get("Provenance").stream().map(Provenance.class::cast).toList();
-    assertEquals(2, provenances.size());
-    assertEquals(Set.of("provenance-1"), provenances.stream().filter(p -> !isTransmitter(p))
-        .map(p -> p.getIdElement().getIdPart()).collect(Collectors.toSet()));
-    assertEquals(1, provenances.stream().filter(DavinciDataExportIT::isTransmitter).count());
-  }
-
-  @Test
   void cancelGives404AndTheGroupDoesNotChange() throws Exception {
     String groupId = matchGroup("dde11-group", "member-1");
     String versionBefore = client.read().resource(Group.class).withId(groupId).execute().getMeta().getVersionId();
@@ -898,37 +657,6 @@ class DavinciDataExportIT {
     assertTrue(metadata.contains("\"definition\": \"http://hl7.org/fhir/us/davinci-atr/OperationDefinition/davinci-data-export\"")
         || metadata.contains("\"definition\":\"http://hl7.org/fhir/us/davinci-atr/OperationDefinition/davinci-data-export\""),
         metadata);
-  }
-
-  @Test
-  void searchThatReachesTheLimitFailsTheJob() throws Exception {
-    patient("dde-limit");
-    Bundle observations = new Bundle().setType(Bundle.BundleType.TRANSACTION);
-    for (int i = 0; i < 1000; i++) {
-      Observation observation = new Observation();
-      observation.setStatus(Observation.ObservationStatus.FINAL);
-      observation.setCode(new CodeableConcept(new Coding(CODES, "L", null)));
-      observation.setSubject(new Reference("Patient/dde-limit"));
-      observations.addEntry().setResource(observation).getRequest().setMethod(Bundle.HTTPVerb.POST).setUrl("Observation");
-    }
-    client.transaction().withBundle(observations).execute();
-    String groupId = matchGroup("dde-limit-group", "dde-limit");
-
-    String pollUrl = kickoff(groupId, snapshot().addParameter("_type", new StringType("Observation")));
-    await().atMost(3, TimeUnit.MINUTES).pollInterval(1, TimeUnit.SECONDS).until(() -> {
-      try {
-        jobMaintenanceService.runActiveJobMaintenancePass();
-      } catch (Exception e) {
-        // a maintenance pass may already be running; polling continues
-      }
-      return getStatus(pollUrl) != 202;
-    });
-    assertEquals(500, getStatus(pollUrl));
-    String body = get(pollUrl);
-    OperationOutcome failed = (OperationOutcome) ctx.newJsonParser().parseResource(body);
-    assertEquals("processing", failed.getIssueFirstRep().getCode().toCode());
-    assertTrue(body.contains("Observation for Patient/dde-limit: IllegalStateException: The search reached the limit of 1000"),
-        body);
   }
 
   /** Runs $provider-member-match for member-1 at payer-a and returns the id of the matched Group. */

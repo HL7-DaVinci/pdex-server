@@ -1,6 +1,7 @@
 package com.lantanagroup.pdex.export;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -15,10 +16,12 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 import org.hl7.fhir.r4.model.Binary;
 import org.hl7.fhir.r4.model.Consent;
@@ -83,17 +86,6 @@ class DavinciDataExportStepTest {
     assertNotNull(results.getValue().getTransactionTime());
     assertEquals(List.of("Binary/1"), results.getValue().getResourceTypeToBinaryIds().get("OperationOutcome"));
     assertEquals(1, results.getValue().getResourceTypeToBinaryIds().size());
-  }
-
-  @Test
-  @SuppressWarnings("unchecked")
-  void payerComesFromTheGroupThatTheJobReads() {
-    Fixture fixture = new Fixture(false);
-    IJobDataSink<AsyncJobResults> sink = mock(IJobDataSink.class);
-
-    fixture.step.run(fixture.details, sink);
-
-    verify(sink).accept(any(AsyncJobResults.class));
   }
 
   @Test
@@ -178,17 +170,72 @@ class DavinciDataExportStepTest {
     }
   }
 
-  /** Runs the export of one permitted member, Patient/x, and returns each stored file by the type of its records. */
+  @Test
+  void recordChangedAtTheSinceOrTheUntilTimeIsLeftOut() {
+    Date changed = new Date(System.currentTimeMillis() - 60_000);
+    Date before = new Date(changed.getTime() - 1);
+    Date after = new Date(changed.getTime() + 1);
+
+    assertTrue(exportsThePatient(changed, p -> p.setSince(before)));
+    assertFalse(exportsThePatient(changed, p -> p.setSince(changed)));
+    assertTrue(exportsThePatient(changed, p -> p.setUntil(after)));
+    assertFalse(exportsThePatient(changed, p -> p.setUntil(changed)));
+  }
+
   @SuppressWarnings("unchecked")
-  private Map<String, Binary> runWithMember(String owner, List<String> types, boolean storedProvenance) {
+  private boolean exportsThePatient(Date changed, Consumer<DavinciDataExportJobParameters> limit) {
+    Fixture fixture = memberFixture(changed);
+    limit.accept(fixture.details.getParameters());
+    IJobDataSink<AsyncJobResults> sink = mock(IJobDataSink.class);
+
+    fixture.step.run(fixture.details, sink);
+
+    ArgumentCaptor<AsyncJobResults> results = ArgumentCaptor.forClass(AsyncJobResults.class);
+    verify(sink).accept(results.capture());
+    return results.getValue().getResourceTypeToBinaryIds().containsKey("Patient");
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void searchThatReachesTheLimitFailsTheJob() {
+    Fixture fixture = memberFixture(new Date(0));
+    when(fixture.daoRegistry.getResourceDao("Patient").search(any(SearchParameterMap.class), any(RequestDetails.class)))
+        .thenReturn(new SimpleBundleProvider(Collections.nCopies(DavinciDataExportStep.SEARCH_LIMIT, new Patient())));
+
+    JobExecutionFailedException e = assertThrows(JobExecutionFailedException.class,
+        () -> fixture.step.run(fixture.details, mock(IJobDataSink.class)));
+    assertTrue(e.getMessage().contains("The search reached the limit of 1000"), e.getMessage());
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void inactiveMemberIsLeftOutOfTheRecordsAndOfTheGroup() {
+    Fixture fixture = memberFixture(new Date(0));
+    fixture.details.getParameters().setResourceTypes(List.of("Patient", "Group"));
+    fixture.group.getMeta().setLastUpdated(new Date(0));
+    fixture.group.getMemberFirstRep().setInactive(true);
+
+    fixture.step.run(fixture.details, mock(IJobDataSink.class));
+    verify(fixture.binaryDao, never()).create(any(Binary.class), any(RequestDetails.class));
+
+    // With a second, active entry the patient is permitted, so only the inactive flag keeps the first entry out.
+    fixture.group.addMember().setEntity(new Reference("Patient/x"));
+    fixture.step.run(fixture.details, mock(IJobDataSink.class));
+    ArgumentCaptor<Binary> files = ArgumentCaptor.forClass(Binary.class);
+    verify(fixture.binaryDao, atLeastOnce()).create(files.capture(), any(RequestDetails.class));
+    String ndjson = new String(files.getAllValues().get(1).getContent(), StandardCharsets.UTF_8);
+    assertEquals(1, ctx.newJsonParser().parseResource(Group.class, ndjson).getMember().size());
+  }
+
+  /** An export of the type Patient for one permitted member, Patient/x, whose record changed at this time. */
+  @SuppressWarnings("unchecked")
+  private Fixture memberFixture(Date changed) {
     Fixture fixture = new Fixture(false);
     fixture.group.addMember().setEntity(new Reference("Patient/x"));
     DavinciDataExportJobParameters parameters = fixture.details.getParameters();
     parameters.setServerBase("http://a.example/fhir");
     parameters.setPatients(null);
-    parameters.setResourceTypes(types);
-    parameters.setOwner(owner);
-    Date past = new Date(System.currentTimeMillis() - 60_000);
+    parameters.setResourceTypes(List.of("Patient"));
 
     IFhirResourceDao<Resource> empty = mock(IFhirResourceDao.class);
     when(empty.search(any(SearchParameterMap.class), any(RequestDetails.class))).thenReturn(new SimpleBundleProvider(List.of()));
@@ -196,11 +243,21 @@ class DavinciDataExportStepTest {
     doReturn(empty).when(fixture.daoRegistry).getResourceDao(Consent.class);
     Patient patient = new Patient();
     patient.setId("Patient/x");
-    patient.getMeta().setLastUpdated(past);
+    patient.getMeta().setLastUpdated(changed);
     IFhirResourceDao<Resource> patientDao = mock(IFhirResourceDao.class);
     when(patientDao.search(any(SearchParameterMap.class), any(RequestDetails.class)))
         .thenReturn(new SimpleBundleProvider(List.of(patient)));
     doReturn(patientDao).when(fixture.daoRegistry).getResourceDao("Patient");
+    return fixture;
+  }
+
+  /** Runs the export of one permitted member, Patient/x, and returns each stored file by the type of its records. */
+  @SuppressWarnings("unchecked")
+  private Map<String, Binary> runWithMember(String owner, List<String> types, boolean storedProvenance) {
+    Date past = new Date(System.currentTimeMillis() - 60_000);
+    Fixture fixture = memberFixture(past);
+    fixture.details.getParameters().setResourceTypes(types);
+    fixture.details.getParameters().setOwner(owner);
     if (storedProvenance) {
       Provenance provenance = new Provenance();
       provenance.setId("Provenance/stored");

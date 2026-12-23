@@ -1,10 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Braces } from "lucide-react";
 import { useId, useState } from "react";
 import { toast } from "sonner";
 import { CodeView } from "@/components/code-view";
+import { EditJsonButton } from "@/components/edit-json-button";
 import { JsonEditorDialog } from "@/components/json-editor-dialog";
 import { Row, Rule } from "@/components/labeled-row";
+import { LoadingLine } from "@/components/loading-line";
+import { NameAndReference } from "@/components/name-and-reference";
+import { QueryError } from "@/components/query-error";
 import { signInStatusKey, Value } from "@/components/sign-in-section";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -35,11 +38,12 @@ import {
   writePurposes,
   writeText,
 } from "@/lib/b2b-token";
+import { formatInstant } from "@/lib/clinical-formatters";
 import {
   type B2bScenario,
-  getPeople,
   getStoredB2bFields,
   type People,
+  peopleQuery,
   requestB2bToken,
   setStoredB2bFields,
   type UdapB2bStatus,
@@ -81,7 +85,7 @@ function RequesterSelect({
         <SelectTrigger
           id={id}
           size="sm"
-          className="h-auto w-full py-1.5 text-xs whitespace-normal data-[size=sm]:h-auto *:data-[slot=select-value]:line-clamp-none"
+          className="h-auto w-full py-1.5 whitespace-normal data-[size=sm]:h-auto *:data-[slot=select-value]:line-clamp-none"
         >
           <SelectValue placeholder="Other value" />
         </SelectTrigger>
@@ -90,20 +94,18 @@ function RequesterSelect({
             <SelectItem key={value} value={value}>
               <span className="flex min-w-0 flex-col items-start gap-0.5 text-left">
                 <span>
-                  {organization.name}{" "}
-                  <span className="font-mono text-xs text-muted-foreground">
-                    {`Organization/${organization.id}`}
-                  </span>{" "}
+                  <NameAndReference
+                    name={organization.name}
+                    reference={`Organization/${organization.id}`}
+                  />{" "}
                 </span>
                 {scenario === "provider" && (
                   <span>
                     {practitioner ? (
-                      <>
-                        {practitioner.name}{" "}
-                        <span className="font-mono text-xs text-muted-foreground">
-                          {`Practitioner/${practitioner.id}`}
-                        </span>
-                      </>
+                      <NameAndReference
+                        name={practitioner.name}
+                        reference={`Practitioner/${practitioner.id}`}
+                      />
                     ) : (
                       <span className="text-muted-foreground">
                         No practitioner
@@ -137,20 +139,16 @@ export function B2bTokenForm({
   offer: UdapB2bStatus;
   withPeople: boolean;
 }) {
-  const people = useQuery({
-    queryKey: ["auth", "people"],
-    queryFn: getPeople,
-    enabled: withPeople,
-  });
+  const people = useQuery({ ...peopleQuery, enabled: withPeople });
   if (withPeople && people.isPending) {
-    return <p className="text-xs text-muted-foreground">Loading...</p>;
+    return <LoadingLine />;
   }
   // A disabled query still returns the cache of another server
   const data = withPeople ? people.data : undefined;
   return (
     <>
       {withPeople && people.isError && !data && (
-        <p className="text-xs text-destructive">
+        <p className="text-xs text-destructive-text">
           The app could not read the people of this server.
         </p>
       )}
@@ -243,7 +241,7 @@ function B2bTokenFields({
           id={`${id}-scope`}
           value={scope}
           onChange={(event) => setScope(event.target.value)}
-          className="h-8 text-xs"
+          className="h-8"
         />
       </div>
       <div className="flex items-center gap-2">
@@ -285,7 +283,7 @@ function B2bTokenFields({
                   <Row key={member} label={member} htmlFor={`${id}-${member}`}>
                     <Input
                       id={`${id}-${member}`}
-                      className="h-8 font-mono text-xs"
+                      className="h-8 font-mono"
                       placeholder={placeholder}
                       value={readText(body, member)}
                       onChange={(event) =>
@@ -297,7 +295,7 @@ function B2bTokenFields({
                 <Row label="purpose_of_use" htmlFor={`${id}-purpose`}>
                   <Input
                     id={`${id}-purpose`}
-                    className="h-8 font-mono text-xs"
+                    className="h-8 font-mono"
                     placeholder={PURPOSE_PLACEHOLDER}
                     value={shownPurposes}
                     onChange={(event) => {
@@ -319,15 +317,7 @@ function B2bTokenFields({
               <div className="space-y-2">
                 <div className="flex items-center gap-3">
                   <h4 className="text-xs font-semibold">hl7-b2b</h4>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-6 px-2 text-xs"
-                    onClick={() => setEditing(true)}
-                  >
-                    <Braces aria-hidden className="size-3" />
-                    Edit JSON
-                  </Button>
+                  <EditJsonButton onClick={() => setEditing(true)} />
                 </div>
                 <CodeView
                   value={JSON.stringify(body, null, 2)}
@@ -341,19 +331,15 @@ function B2bTokenFields({
       ) : (
         <Rule>The token request has no extensions claim.</Rule>
       )}
-      {request.error && (
-        <p className="whitespace-pre-wrap text-xs text-destructive">
-          {request.error.message}
-        </p>
-      )}
+      <QueryError
+        error={request.error}
+        className="whitespace-pre-wrap text-xs"
+      />
       {granted && (
         <>
           <Value label="Scopes granted" value={granted.scope} />
           {granted.expiresAt && (
-            <Value
-              label="Expires"
-              value={new Date(granted.expiresAt).toLocaleString()}
-            />
+            <Value label="Expires" value={formatInstant(granted.expiresAt)} />
           )}
         </>
       )}
@@ -375,7 +361,7 @@ function B2bTokenFields({
           onSave={(data) => {
             if (!isB2bObject(data)) {
               toast.error("The JSON needs to be an object");
-              return;
+              return false;
             }
             setBody(data);
             setEditing(false);

@@ -1,7 +1,6 @@
 package com.lantanagroup.pdex.providermembermatch;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -14,6 +13,7 @@ import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 
 import org.hl7.fhir.instance.model.api.IIdType;
@@ -44,6 +44,7 @@ class ProviderMemberEvaluatorTest {
 
   private static final String NPI_SYSTEM = "http://hl7.org/fhir/sid/us-npi";
   private static final String NPI = "1234567893";
+  private static final String PAYER_NPI = "1999900016";
   private static final String BASE = "http://a.example/fhir";
   private static final String ATTRIBUTION_SYSTEM = "http://hl7.org/fhir/us/davinci-pdex/CodeSystem/PdexMemberAttributionCS";
 
@@ -58,6 +59,7 @@ class ProviderMemberEvaluatorTest {
     Organization payer = new Organization();
     payer.setId("Organization/payer-a");
     payer.addType().addCoding().setSystem("http://terminology.hl7.org/CodeSystem/organization-type").setCode("pay");
+    payer.addIdentifier().setSystem(NPI_SYSTEM).setValue(PAYER_NPI);
     IFhirResourceDao<Organization> organizationDao = dao();
     when(organizationDao.read(any(IIdType.class), any(RequestDetails.class))).thenReturn(payer);
 
@@ -116,18 +118,12 @@ class ProviderMemberEvaluatorTest {
   }
 
   @Test
-  void practitionerNotFoundIsNotMatched() {
+  void practitionerNotFoundOrGoneIsNotMatched() {
     when(practitionerDao.read(any(IIdType.class), any(RequestDetails.class)))
-        .thenThrow(new ResourceNotFoundException("Practitioner/dr1"));
-
-    assertEquals(Bucket.NOT_MATCHED, evaluate().bucket());
-  }
-
-  @Test
-  void practitionerGoneIsNotMatched() {
-    when(practitionerDao.read(any(IIdType.class), any(RequestDetails.class)))
+        .thenThrow(new ResourceNotFoundException("Practitioner/dr1"))
         .thenThrow(new ResourceGoneException("Practitioner/dr1"));
 
+    assertEquals(Bucket.NOT_MATCHED, evaluate().bucket());
     assertEquals(Bucket.NOT_MATCHED, evaluate().bucket());
   }
 
@@ -160,6 +156,17 @@ class ProviderMemberEvaluatorTest {
   }
 
   @Test
+  void storedCoverageThatNamesThePayerOnlyByIdentifierIsMatched() {
+    Practitioner practitioner = new Practitioner();
+    practitioner.addIdentifier().setSystem(NPI_SYSTEM).setValue(NPI);
+    when(practitionerDao.read(any(IIdType.class), any(RequestDetails.class))).thenReturn(practitioner);
+    stored.getPayor().clear();
+    stored.addPayor().getIdentifier().setSystem(NPI_SYSTEM).setValue(PAYER_NPI);
+
+    assertEquals(Bucket.MATCHED, evaluate().bucket());
+  }
+
+  @Test
   void eachIdentityReasonGivesItsCode() {
     assertNotMatched(IssueType.NOTFOUND, "the payor is not the payer of the request",
         evaluate(member(), c -> c.setPayor(new ArrayList<>(List.of(new Reference().setDisplay("Other plan")))), a -> { }));
@@ -184,6 +191,14 @@ class ProviderMemberEvaluatorTest {
   }
 
   @Test
+  void memberIdWithNoValueIsNoMemberId() {
+    assertNotMatched(IssueType.NOTFOUND, "no member id in the submitted Coverage",
+        evaluate(member(), c -> c.setSubscriberId("  "), a -> { }));
+    assertNotMatched(IssueType.NOTFOUND, "no member id in the submitted Coverage",
+        evaluate(member(), c -> c.setSubscriberId(null).addIdentifier().setSystem("http://a.example/member"), a -> { }));
+  }
+
+  @Test
   void eachAttestationReasonIsABusinessRule() {
     assertNotMatched(IssueType.BUSINESSRULE, "attestation is not active",
         evaluate(member(), c -> { }, a -> a.setStatus(Consent.ConsentState.INACTIVE)));
@@ -199,15 +214,27 @@ class ProviderMemberEvaluatorTest {
   }
 
   @Test
-  void matchedOutcomeHasNoReason() {
+  void listThatDoesNotCountIsNotMatched() {
     Practitioner practitioner = new Practitioner();
     practitioner.addIdentifier().setSystem(NPI_SYSTEM).setValue(NPI);
     when(practitionerDao.read(any(IIdType.class), any(RequestDetails.class))).thenReturn(practitioner);
+    assertEquals(Bucket.MATCHED, evaluate().bucket());
 
-    ProviderMemberEvaluator.Outcome outcome = evaluate();
-    assertEquals(Bucket.MATCHED, outcome.bucket());
-    assertNull(outcome.code());
-    assertNull(outcome.reason());
+    Map<String, Consumer<Group>> changes = Map.of(
+        "excluded characteristic", g -> g.getCharacteristicFirstRep().setExclude(true),
+        "list of another payer", g -> g.setManagingEntity(new Reference("Organization/payer-c")),
+        "list with no payer", g -> g.setManagingEntity(null),
+        "list of another member", g -> g.getCharacteristicFirstRep().setValue(new Reference("Patient/p2")),
+        "Group with no profile", g -> g.getMeta().getProfile().clear(),
+        "inactive list", g -> g.setActive(false),
+        "inactive entry", g -> g.getMemberFirstRep().setInactive(true));
+    changes.forEach((name, change) -> {
+      Group changed = list.copy();
+      change.accept(changed);
+      when(daoRegistry.getResourceDao(Group.class).search(any(SearchParameterMap.class), any(RequestDetails.class)))
+          .thenReturn(new SimpleBundleProvider(List.of(changed)));
+      assertEquals(Bucket.NOT_MATCHED, evaluate().bucket(), name);
+    });
   }
 
   private static void assertNotMatched(IssueType code, String reason, ProviderMemberEvaluator.Outcome outcome) {

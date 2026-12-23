@@ -308,11 +308,16 @@ describe("ScenarioChooser", () => {
     const names = screen
       .getAllByRole("option")
       .map((option) => option.textContent);
-    expect(names).toEqual(["Roe, Sam Patient/pa-1", "Roe, Sam Patient/pa-2"]);
+    expect(names).toEqual(["Sam Roe Patient/pa-1", "Sam Roe Patient/pa-2"]);
     expect(screen.queryByText(/The select shows/)).toBeNull();
+    expect(
+      fetchMock.mock.calls.some(([url]) =>
+        decodeURIComponent(url).includes("_sort=family,given"),
+      ),
+    ).toBe(true);
 
     fireEvent.click(
-      screen.getByRole("option", { name: "Roe, Sam Patient/pa-2" }),
+      screen.getByRole("option", { name: "Sam Roe Patient/pa-2" }),
     );
     const start = await screen.findByRole("button", { name: "Start" });
     await waitFor(() => expect(start).toBeEnabled());

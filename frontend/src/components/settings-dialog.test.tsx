@@ -41,4 +41,26 @@ describe("SettingsDialog", () => {
     openServerSelect();
     expect(screen.queryByRole("option", { name: "Custom URL..." })).toBeNull();
   });
+
+  it("shows the connection error as an alert", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("The network is down");
+      }),
+    );
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <SettingsDialog open onOpenChange={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The network is down",
+    );
+  });
 });

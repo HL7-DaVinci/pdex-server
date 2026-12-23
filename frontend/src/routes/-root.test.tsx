@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import type { ComponentType, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Route } from "./__root";
@@ -68,15 +68,17 @@ describe("root navigation", () => {
     renderRoot();
 
     expect(await screen.findByText("Patient record")).toBeInTheDocument();
-    expect(screen.queryByText("Patients")).toBeNull();
   });
 
-  it("shows Patients when signed in with no patient", async () => {
+  it("shows an empty menu when signed in with no patient", async () => {
     status = { offered: true, signedIn: true };
     renderRoot();
 
-    expect(await screen.findByText("Patients")).toBeInTheDocument();
-    expect(screen.queryByText("Patient record")).toBeNull();
+    // The gate shows the page only after the decision
+    await screen.findByText("Page");
+    expect(
+      within(screen.getByRole("navigation")).queryByRole("link"),
+    ).toBeNull();
   });
 
   it("shows no items on a server that needs no sign-in with no scenario", async () => {
@@ -86,7 +88,6 @@ describe("root navigation", () => {
 
     // The gate shows the page only after the decision
     await screen.findByText("Page");
-    expect(screen.queryByText("Patients")).toBeNull();
     expect(screen.queryByText("Patient record")).toBeNull();
   });
 

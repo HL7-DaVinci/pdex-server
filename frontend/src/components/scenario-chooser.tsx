@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import type { Patient } from "fhir/r4";
 import { type ReactNode, useState } from "react";
+import { NameAndReference } from "@/components/name-and-reference";
 import { QueryError } from "@/components/query-error";
 import { SignInButton } from "@/components/sign-in-section";
 import { Button } from "@/components/ui/button";
@@ -21,9 +22,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useOpenScenario } from "@/hooks/use-open-scenario";
-import { usePagedSearch } from "@/hooks/use-paged-search";
+import { NAME_SORT, usePagedSearch } from "@/hooks/use-paged-search";
 import { formatPatientName } from "@/lib/clinical-formatters";
-import { type B2bScenario, getPeople, type SignInStatus } from "@/lib/sign-in";
+import {
+  type B2bScenario,
+  peopleQuery,
+  type SignInStatus,
+} from "@/lib/sign-in";
 
 export const PATIENT_SCOPE =
   "openid fhirUser launch/patient patient/*.rs patient/Consent.cu";
@@ -76,20 +81,16 @@ function PatientSelect({
     <div className="space-y-1">
       <Label htmlFor="sign-in-patient">Patient</Label>
       <Select value={value} onValueChange={onChange} disabled={!patients}>
-        <SelectTrigger
-          id="sign-in-patient"
-          size="sm"
-          className="w-full text-xs"
-        >
+        <SelectTrigger id="sign-in-patient" size="sm" className="w-full">
           <SelectValue placeholder="Select a patient..." />
         </SelectTrigger>
         <SelectContent>
           {patients?.map((patient) => (
             <SelectItem key={patient.id} value={patient.id}>
-              {patient.name}{" "}
-              <span className="font-mono text-xs text-muted-foreground">
-                {reference(patient.id)}
-              </span>
+              <NameAndReference
+                name={patient.name}
+                reference={reference(patient.id)}
+              />
             </SelectItem>
           ))}
         </SelectContent>
@@ -110,7 +111,7 @@ function ScenarioCard({
   return (
     <Card className="gap-3 py-4">
       <CardHeader className="px-4">
-        <h3 className="text-sm font-semibold leading-none">{title}</h3>
+        <h3 className="leading-none">{title}</h3>
         <CardDescription>{description}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 px-4">{children}</CardContent>
@@ -174,14 +175,14 @@ export function PatientPicker({
   udapScope,
   children,
 }: PatientPickerProps) {
-  const people = useQuery({ queryKey: ["auth", "people"], queryFn: getPeople });
+  const people = useQuery(peopleQuery);
   const [id, setId] = useState("");
   const [skipForm, setSkipForm] = useState(readSkipForm);
 
   if (people.isError) {
     return (
       <>
-        <p className="text-sm text-destructive">
+        <p className="text-sm text-destructive-text">
           The app could not read the people of this server.
         </p>
         {children}
@@ -227,7 +228,7 @@ export function PatientPicker({
 export function OpenPatientPicker() {
   const { records, total, isLoading, isError, error } = usePagedSearch<Patient>(
     "Patient",
-    {},
+    NAME_SORT,
   );
   const { setOpenScenario } = useOpenScenario();
   const navigate = useNavigate();

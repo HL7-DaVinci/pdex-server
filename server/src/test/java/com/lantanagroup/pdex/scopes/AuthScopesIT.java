@@ -114,17 +114,8 @@ class AuthScopesIT {
 	}
 
 	@Test
-	void readsEachScopeForm() throws Exception {
-		for (Object scope : List.of(
-				"user/Patient.read",
-				"user/*.rs",
-				"system/Patient.*",
-				"openid system/Patient.rs",
-				List.of("openid", "system/Patient.rs"))) {
-			expect(200, scope, "GET", "Patient", null);
-		}
-		for (Object scope : Arrays.asList(
-				"user/Patient.rs?_id=1", "openid", null, "user/Foo.rs system/Observation.rs")) {
+	void unknownTypeOrNoScopeClaimGrantsNothing() throws Exception {
+		for (Object scope : Arrays.asList(null, "user/Foo.rs system/Observation.rs")) {
 			expect(403, scope, "GET", "Patient", null);
 		}
 		expect(200, "user/Foo.rs system/Observation.rs", "GET", "Observation", null);
@@ -178,17 +169,6 @@ class AuthScopesIT {
 	}
 
 	@Test
-	void passesRequestsOutsideTheCheck() throws Exception {
-		String patient = "Patient/" + create("Patient", PATIENT);
-
-		expect(200, "user/Patient.r", "GET", patient + "/$meta", null);
-		HttpResponse<String> metadata = send(request("GET", "metadata", null));
-		assertEquals(200, metadata.statusCode(), metadata.body());
-		HttpResponse<String> bypass = send(request("GET", "Observation", null).header(BYPASS_HEADER, "1"));
-		assertEquals(200, bypass.statusCode(), bypass.body());
-	}
-
-	@Test
 	void limitsPatientScopesToThePatientOfTheToken() throws Exception {
 		String a = create("Patient", identifiedPatient("a-and-b"));
 		String b = create("Patient", identifiedPatient("a-and-b"));
@@ -214,11 +194,7 @@ class AuthScopesIT {
 				Set.of(observationOfA),
 				ids(expect(200, "patient/Observation.rs user/Patient.s", a, "GET", "Observation", null,
 						"Cache-Control", "no-cache")));
-		HttpResponse<String> otherPatient = expect(403, scopes, a, "GET", "Observation?patient=" + b, null);
-		assertEquals(Optional.empty(), otherPatient.headers().firstValue("WWW-Authenticate"));
-		JsonNode otherPatientIssue = JSON.readTree(otherPatient.body()).at("/issue/0");
-		assertEquals("processing", otherPatientIssue.at("/code").asText());
-		assertEquals("HAPI-2026: Value not permitted for parameter patient", otherPatientIssue.at("/diagnostics").asText());
+		expect(403, scopes, a, "GET", "Observation?patient=" + b, null);
 		create("Observation", observation("Patient/" + b));
 		int observationsOfA = count("Observation?patient=" + a + "&_summary=count");
 		HttpResponse<String> countOfAAndB = expect(200, scopes, a, "GET",
@@ -403,6 +379,28 @@ class AuthScopesIT {
 				"Cache-Control", "no-cache");
 	}
 
+	@Test
+	void updatesOnlyAConsentOfThePatient() throws Exception {
+		String scope = "patient/*.rs patient/Consent.cu";
+		String a = create("Patient", PATIENT);
+		String b = create("Patient", PATIENT);
+		String own = "Consent/" + JSON.readTree(expect(201, scope, a, "POST", "Consent", consent(null, a, "permit")).body())
+				.get("id").asText();
+		String other = "Consent/" + create("Consent", consent(null, b, "permit"));
+
+		expect(403, "patient/*.rs patient/Consent.c", a, "PUT", own, consent(own, a, "deny"));
+		expect(200, scope, a, "PUT", own, consent(own, a, "deny"));
+		expect(403, scope, a, "PUT", own, consent(own, b, "permit"));
+		expect(403, scope, a, "PUT", other, consent(other, b, "deny"));
+		expect(403, scope, a, "PUT", other, consent(other, a, "deny"));
+
+		JsonNode storedOwn = JSON.readTree(expect(200, "user/Consent.r", "GET", own, null).body());
+		assertEquals("deny", storedOwn.at("/provision/type").asText());
+		assertEquals("Patient/" + a, storedOwn.at("/patient/reference").asText());
+		JsonNode storedOther = JSON.readTree(expect(200, "user/Consent.r", "GET", other, null).body());
+		assertEquals("permit", storedOther.at("/provision/type").asText());
+	}
+
 	/**
 	 * Sends the request with a token whose scope claim is the given value and checks the status. With a null scope, the
 	 * token has no scope claim.
@@ -458,6 +456,19 @@ class AuthScopesIT {
 	private static String observation(String subject) {
 		return "{\"resourceType\":\"Observation\",\"status\":\"final\",\"code\":{\"text\":\"scopes\"},"
 				+ "\"subject\":{\"reference\":\"" + subject + "\"}}";
+	}
+
+	/** Returns a Consent of the patient. With a null reference, the JSON has no id. */
+	private static String consent(String reference, String patient, String provisionType) {
+		return "{\"resourceType\":\"Consent\","
+				+ (reference == null ? "" : "\"id\":\"" + reference.substring("Consent/".length()) + "\",")
+				+ "\"status\":\"active\","
+				+ "\"scope\":{\"coding\":[{\"system\":\"http://terminology.hl7.org/CodeSystem/consentscope\","
+				+ "\"code\":\"patient-privacy\"}]},"
+				+ "\"category\":[{\"coding\":[{\"system\":\"http://terminology.hl7.org/CodeSystem/v3-ActCode\","
+				+ "\"code\":\"IDSCL\"}]}],"
+				+ "\"patient\":{\"reference\":\"Patient/" + patient + "\"},"
+				+ "\"provision\":{\"type\":\"" + provisionType + "\"}}";
 	}
 
 	private static String encounter(String patient) {

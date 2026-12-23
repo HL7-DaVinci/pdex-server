@@ -8,8 +8,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { usePatient } from "@/hooks/use-clinical-api";
-import { nameText } from "@/hooks/use-member-api";
-import { formatClinicalDate } from "@/lib/clinical-formatters";
+import {
+  formatClinicalDate,
+  formatPatientName,
+} from "@/lib/clinical-formatters";
 import { planMemberId } from "@/lib/member-record";
 import { ResourceRef } from "./fhir-details";
 import { ReferenceName } from "./record-source";
@@ -42,10 +44,7 @@ export function MemberHeader({
   return (
     <div className="p-4 bg-card border-b">
       <h1 className="text-lg font-semibold truncate">
-        {nameText(
-          patient.name?.find((name) => name.use === "official") ??
-            patient.name?.[0],
-        ) ?? "Unknown"}
+        {formatPatientName(patient.name)}
       </h1>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground mt-0.5">
         {dob && <span>Date of birth: {dob}</span>}

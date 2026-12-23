@@ -1,7 +1,5 @@
 import type { Consent, Reference } from "fhir/r4";
-import { ClinicalTable } from "@/components/clinical-table";
-import { QueryError } from "@/components/query-error";
-import { TablePagination } from "@/components/table-pagination";
+import { PagedTable } from "@/components/paged-table";
 import { usePagedSearch } from "@/hooks/use-paged-search";
 import { formatInstant } from "@/lib/clinical-formatters";
 import {
@@ -32,75 +30,64 @@ export function ConsentTable({
   plan: Reference | null;
   emptyMessage?: string;
 }) {
-  const { records, isLoading, isError, error, pagination } =
-    usePagedSearch<Consent>(
-      "Consent",
-      {
-        patient: memberId,
-        category: `${PURPOSE_SYSTEM}|${purpose}`,
-        ...(plan?.reference && {
-          [purpose === "provider-access" ? "organization" : "actor"]:
-            plan.reference,
-        }),
-        _sort: "-_lastUpdated",
-      },
-      // The server caches an equal search for 60 seconds, which would hide a new choice
-      { headers: { "Cache-Control": "no-cache" } },
-    );
-
-  if (isError) {
-    return (
-      <QueryError error={error} fallback="Failed to load Consent records" />
-    );
-  }
+  const search = usePagedSearch<Consent>(
+    "Consent",
+    {
+      patient: memberId,
+      category: `${PURPOSE_SYSTEM}|${purpose}`,
+      ...(plan?.reference && {
+        [purpose === "provider-access" ? "organization" : "actor"]:
+          plan.reference,
+      }),
+      _sort: "-_lastUpdated",
+    },
+    // The server caches an equal search for 60 seconds, which would hide a new choice
+    { headers: { "Cache-Control": "no-cache" } },
+  );
 
   return (
-    <>
-      <ClinicalTable
-        loading={isLoading}
-        data={records}
-        keyExtractor={(consent, index) => consent.id ?? index}
-        emptyMessage={emptyMessage}
-        columns={[
-          {
-            header: "ID",
-            accessor: (consent) => <ResourceRef resource={consent} idOnly />,
-          },
-          ...(purpose === "payer-to-payer"
-            ? [
-                {
-                  header: "Prior payer",
-                  accessor: (consent: Consent) => (
-                    <ReferenceName reference={performerActorsOf(consent)[0]} />
-                  ),
-                },
-              ]
-            : []),
-          {
-            header: "Period",
-            accessor: (consent) => formatPeriod(consent.provision?.period),
-          },
-          {
-            header: "Last updated",
-            accessor: (consent) => formatInstant(consent.meta?.lastUpdated),
-          },
-          { header: "Status", accessor: (consent) => consent.status },
-          {
-            header: "Category",
-            accessor: (consent) =>
-              (consent.category ?? [])
-                .flatMap((category) => category.coding ?? [])
-                .map((coding) => coding.code)
-                .filter(Boolean)
-                .join(", "),
-          },
-          {
-            header: "Choice",
-            accessor: (consent) => choiceOf(consent, purpose),
-          },
-        ]}
-      />
-      <TablePagination {...pagination} />
-    </>
+    <PagedTable
+      search={search}
+      errorFallback="Failed to load Consent records"
+      emptyMessage={emptyMessage}
+      columns={[
+        {
+          header: "ID",
+          accessor: (consent) => <ResourceRef resource={consent} idOnly />,
+        },
+        ...(purpose === "payer-to-payer"
+          ? [
+              {
+                header: "Prior payer",
+                accessor: (consent: Consent) => (
+                  <ReferenceName reference={performerActorsOf(consent)[0]} />
+                ),
+              },
+            ]
+          : []),
+        {
+          header: "Period",
+          accessor: (consent) => formatPeriod(consent.provision?.period),
+        },
+        {
+          header: "Last updated",
+          accessor: (consent) => formatInstant(consent.meta?.lastUpdated),
+        },
+        { header: "Status", accessor: (consent) => consent.status },
+        {
+          header: "Category",
+          accessor: (consent) =>
+            (consent.category ?? [])
+              .flatMap((category) => category.coding ?? [])
+              .map((coding) => coding.code)
+              .filter(Boolean)
+              .join(", "),
+        },
+        {
+          header: "Choice",
+          accessor: (consent) => choiceOf(consent, purpose),
+        },
+      ]}
+    />
   );
 }

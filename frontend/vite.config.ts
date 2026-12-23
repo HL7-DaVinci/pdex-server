@@ -46,8 +46,7 @@ export default defineConfig({
           if (isPackage(id, 'react') || isPackage(id, 'react-dom')) return 'react';
           if (
             isPackage(id, '@tanstack/react-query') ||
-            isPackage(id, '@tanstack/react-router') ||
-            isPackage(id, '@tanstack/react-table')
+            isPackage(id, '@tanstack/react-router')
           ) {
             return 'tanstack';
           }

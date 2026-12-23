@@ -2,6 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useReducer, useRef, useState } from "react";
 import { JobResults } from "@/components/async-job/job-results";
+import { LoadingLine } from "@/components/loading-line";
 import { MatchResult } from "@/components/provider/match-result";
 import { MemberBlockEditor } from "@/components/provider/member-block";
 import { MemberList } from "@/components/provider/member-list";
@@ -73,7 +74,7 @@ function MatchPage() {
   // The form takes its start values once, so it mounts after they are settled
   const requester = useMatchRequester(serverUrl);
   if (requester.loading) {
-    return <p className="p-6 text-xs text-muted-foreground">Loading...</p>;
+    return <LoadingLine className="p-6" />;
   }
   // The draft and the jobs belong to one server and one requester
   return (
@@ -184,7 +185,7 @@ function MatchContent({
   return (
     <div className="p-6 space-y-6">
       <div>
-        <h2 className="text-base font-semibold">Match</h2>
+        <h2>Match</h2>
         <p className="mt-0.5 font-mono text-xs text-muted-foreground">{`POST ${serverUrl}/Group/$provider-member-match`}</p>
       </div>
       <StepBar

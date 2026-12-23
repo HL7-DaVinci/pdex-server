@@ -22,9 +22,7 @@ export function reportRequestError(error: FhirError, meta?: RequestMeta): void {
   const { status, url, method } = error;
   // The sign-in page deals with a 401
   if (status === 401) return;
-  const handled = meta?.handledErrors;
-  if (handled === "all") return;
-  if (status !== undefined && handled?.includes(status)) return;
+  if (meta?.handledErrors === "all") return;
 
   const title = url
     ? `${method ?? "GET"} ${shownUrl(url)} failed${status === undefined ? "" : ` (${status})`}`

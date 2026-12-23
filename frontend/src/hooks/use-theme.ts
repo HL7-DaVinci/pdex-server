@@ -3,7 +3,6 @@ import { useCallback, useMemo, useSyncExternalStore } from "react";
 export type Theme = "light" | "dark" | "system";
 
 const STORAGE_KEY = "theme";
-const THEMES = ["light", "dark", "system"] as const;
 
 interface ThemeState {
   theme: Theme;
@@ -43,16 +42,6 @@ function getState(): ThemeState {
     };
   }
   return state;
-}
-
-/**
- * Reset the theme store state - FOR TESTING ONLY
- * This allows tests to reset module-level state between test cases
- */
-export function __resetThemeStore(): void {
-  state = null;
-  initialized = false;
-  listeners.clear();
 }
 
 function emitChange(): void {
@@ -122,7 +111,6 @@ interface UseThemeResult {
   theme: Theme;
   effectiveTheme: "light" | "dark";
   setTheme: (theme: Theme) => void;
-  themes: typeof THEMES;
 }
 
 export function useTheme(): UseThemeResult {
@@ -150,6 +138,5 @@ export function useTheme(): UseThemeResult {
     theme: currentState.theme,
     effectiveTheme,
     setTheme: stableSetTheme,
-    themes: THEMES,
   };
 }

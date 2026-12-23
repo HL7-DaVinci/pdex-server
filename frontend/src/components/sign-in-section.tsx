@@ -8,6 +8,7 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import { LogOut } from "lucide-react";
 import { useEffect, useState } from "react";
+import { QueryError } from "@/components/query-error";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -19,6 +20,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
+import { formatInstant } from "@/lib/clinical-formatters";
 import { toAuthServer } from "@/lib/fhir-config";
 import {
   getSignInStatus,
@@ -158,13 +160,11 @@ export function SignInButton({
   });
 
   if (isInsecurePage()) {
-    return <p className="text-xs text-destructive">{INSECURE_PAGE}</p>;
+    return <p className="text-xs text-destructive-text">{INSECURE_PAGE}</p>;
   }
   return (
     <>
-      {signIn.error && (
-        <p className="text-xs text-destructive">{signIn.error.message}</p>
-      )}
+      <QueryError error={signIn.error} className="text-xs" />
       <Button
         size="sm"
         onClick={() => signIn.mutate()}
@@ -206,11 +206,7 @@ export function SignOutButton({
 
   return (
     <>
-      {signOutMutation.error && (
-        <p className="text-xs text-destructive">
-          {signOutMutation.error.message}
-        </p>
-      )}
+      <QueryError error={signOutMutation.error} className="text-xs" />
       <Button
         variant="outline"
         size="sm"
@@ -244,7 +240,7 @@ function SignInForm({ server, status }: SignInPartProps) {
             value={method}
             onValueChange={(value) => setMethod(value as SignInMethod)}
           >
-            <SelectTrigger id="sign-in-method" size="sm" className="text-xs">
+            <SelectTrigger id="sign-in-method" size="sm">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -302,12 +298,10 @@ function UdapForm({ server, status }: SignInPartProps) {
           id="sign-in-scope"
           value={scope}
           onChange={(e) => setScope(e.target.value)}
-          className="h-8 text-xs"
+          className="h-8"
         />
       </div>
-      {save.error && (
-        <p className="text-xs text-destructive">{save.error.message}</p>
-      )}
+      <QueryError error={save.error} className="text-xs" />
       <Button
         variant="outline"
         size="sm"
@@ -362,7 +356,7 @@ function ClientForm({ server, status }: SignInPartProps) {
           autoComplete="off"
           value={fields.clientId}
           onChange={(e) => setFields({ ...fields, clientId: e.target.value })}
-          className="h-8 text-xs"
+          className="h-8"
         />
       </div>
       <div className="space-y-1">
@@ -378,7 +372,7 @@ function ClientForm({ server, status }: SignInPartProps) {
           }
           value={clientSecret}
           onChange={(e) => setClientSecret(e.target.value)}
-          className="h-8 text-xs"
+          className="h-8"
         />
       </div>
       <div className="space-y-1">
@@ -387,7 +381,7 @@ function ClientForm({ server, status }: SignInPartProps) {
           id="sign-in-scope"
           value={fields.scope}
           onChange={(e) => setFields({ ...fields, scope: e.target.value })}
-          className="h-8 text-xs"
+          className="h-8"
         />
       </div>
       <Value
@@ -397,9 +391,7 @@ function ClientForm({ server, status }: SignInPartProps) {
       <p className="text-xs text-muted-foreground">
         Register this URL at the authorization server.
       </p>
-      {save.error && (
-        <p className="text-xs text-destructive">{save.error.message}</p>
-      )}
+      <QueryError error={save.error} className="text-xs" />
       <Button
         variant="outline"
         size="sm"
@@ -434,10 +426,7 @@ function SignedIn({ server, status }: SignInPartProps) {
       {status.patient && <Value label="Patient" value={status.patient} />}
       {status.scope && <Value label="Scopes granted" value={status.scope} />}
       {status.expiresAt && (
-        <Value
-          label="Expires"
-          value={new Date(status.expiresAt).toLocaleString()}
-        />
+        <Value label="Expires" value={formatInstant(status.expiresAt)} />
       )}
       {status.patientMissing && (
         <p className="text-xs text-warning-text">
@@ -483,19 +472,19 @@ export function SignInSection({ serverUrl }: { serverUrl: string }) {
         ) : (
           (status.offered || status.udap?.offered) &&
           (isInsecurePage() ? (
-            <p className="text-xs text-destructive">{INSECURE_PAGE}</p>
+            <p className="text-xs text-destructive-text">{INSECURE_PAGE}</p>
           ) : (
             <SignInForm server={server} status={status} />
           ))
         )}
         {status.plainHttp && (
-          <p className="text-xs text-destructive">{status.reason}</p>
+          <p className="text-xs text-destructive-text">{status.reason}</p>
         )}
         {status.udap?.offered === false && (
-          <p className="text-xs text-destructive">{status.udap.reason}</p>
+          <p className="text-xs text-destructive-text">{status.udap.reason}</p>
         )}
         {status.error && (
-          <p className="text-xs text-destructive">{status.error}</p>
+          <p className="text-xs text-destructive-text">{status.error}</p>
         )}
       </div>
     </>

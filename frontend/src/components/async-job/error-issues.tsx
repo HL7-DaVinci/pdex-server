@@ -1,6 +1,9 @@
 import { useQueries } from "@tanstack/react-query";
 import type { OperationOutcome } from "fhir/r4";
-import { ndjsonFileOptions } from "@/components/async-job/ndjson-file";
+import {
+  BadLines,
+  ndjsonFileOptions,
+} from "@/components/async-job/ndjson-file";
 import { ClinicalTable } from "@/components/clinical-table";
 import { QueryError } from "@/components/query-error";
 import type { ManifestFile } from "@/lib/async-job";
@@ -42,7 +45,7 @@ export function ErrorIssues({ files }: { files: ManifestFile[] | undefined }) {
   const badLines = queries.flatMap((query) => query.data?.badLines ?? []);
   return (
     <section className="space-y-3 border-t pt-4">
-      <h3 className="text-sm font-semibold">Issues in the error file</h3>
+      <h3>Issues in the error file</h3>
       {queries.map((query, index) => (
         <QueryError
           // biome-ignore lint/suspicious/noArrayIndexKey: the files of a manifest never reorder
@@ -50,11 +53,7 @@ export function ErrorIssues({ files }: { files: ManifestFile[] | undefined }) {
           error={query.error}
         />
       ))}
-      {badLines.length > 0 && (
-        <p className="text-sm text-destructive">
-          {`Lines that are not a JSON object: ${badLines.join(", ")}`}
-        </p>
-      )}
+      <BadLines lines={badLines} />
       {/* With every read failed, nothing is known about the issues */}
       {(anyRead || loading) && (
         <ClinicalTable
@@ -75,7 +74,7 @@ export function ErrorIssues({ files }: { files: ManifestFile[] | undefined }) {
           data={outcomes.flatMap(issueRows)}
           keyExtractor={(_, index) => index}
           loading={loading}
-          emptyMessage="No issues in the error file"
+          emptyMessage="No issues in the error file."
         />
       )}
       {otherCount > 0 && (

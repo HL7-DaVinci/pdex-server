@@ -136,7 +136,9 @@ export function SignInGate({ children, onOpenSettings }: SignInGateProps) {
     const error = statusQuery.data?.error;
     return (
       <>
-        {error && <p className="px-6 pt-4 text-sm text-destructive">{error}</p>}
+        {error && (
+          <p className="px-6 pt-4 text-sm text-destructive-text">{error}</p>
+        )}
         {children}
       </>
     );
@@ -188,7 +190,7 @@ export function SignInGate({ children, onOpenSettings }: SignInGateProps) {
         </>
       ) : isInsecurePage() ? (
         // The settings dialog has no form on this page, so it cannot save
-        <p className="text-sm text-destructive">{INSECURE_PAGE}</p>
+        <p className="text-sm text-destructive-text">{INSECURE_PAGE}</p>
       ) : (
         <>
           <p className="text-sm">
@@ -203,7 +205,7 @@ export function SignInGate({ children, onOpenSettings }: SignInGateProps) {
       <>
         <p className="text-sm">The app found no sign-in for this server.</p>
         {status?.plainHttp && (
-          <p className="text-sm text-destructive">{status.reason}</p>
+          <p className="text-sm text-destructive-text">{status.reason}</p>
         )}
       </>
     );
@@ -241,7 +243,7 @@ export function SignInGate({ children, onOpenSettings }: SignInGateProps) {
     );
   return (
     <div className="p-6 space-y-3 max-w-xl">
-      <h2 className="text-base font-semibold">Sign in</h2>
+      <h2>Sign in</h2>
       <p className="text-sm text-muted-foreground">
         This FHIR server requires authorization.
       </p>
@@ -255,10 +257,10 @@ export function SignInGate({ children, onOpenSettings }: SignInGateProps) {
         )}
       </ScenarioChooser>
       {status?.udap?.offered === false && (
-        <p className="text-sm text-destructive">{status.udap.reason}</p>
+        <p className="text-sm text-destructive-text">{status.udap.reason}</p>
       )}
       {status?.error && (
-        <p className="text-sm text-destructive">{status.error}</p>
+        <p className="text-sm text-destructive-text">{status.error}</p>
       )}
     </div>
   );

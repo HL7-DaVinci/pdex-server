@@ -1,5 +1,6 @@
 import type { Group } from "fhir/r4";
 import { ClinicalTable } from "@/components/clinical-table";
+import { NameAndReference } from "@/components/name-and-reference";
 import { Button } from "@/components/ui/button";
 import { useProvider } from "@/hooks/use-treatment-lists";
 import { type GroupMember, referenceText } from "@/lib/group-format";
@@ -10,10 +11,10 @@ function ProviderCell({ member }: { member: GroupMember }) {
   return (
     <div className="space-y-0.5 break-words">
       <div>
-        {name && `${name} `}
-        <span className="font-mono text-xs break-all text-muted-foreground">
-          {referenceText(member.entity) || "No reference"}
-        </span>
+        <NameAndReference
+          name={name}
+          reference={referenceText(member.entity) || "No reference"}
+        />
       </div>
       {organization && (
         <div className="text-muted-foreground">for {organization.name}</div>

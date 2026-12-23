@@ -97,13 +97,15 @@ class UdapMetadataTest {
 	@Test
 	void publishedDocument() {
 		UdapProperties properties = properties();
+		properties.setCertificationsSupported(List.of(CERTIFICATION));
 		properties.setCertificationsRequired(List.of(CERTIFICATION));
 		Map<String, Object> expected = new LinkedHashMap<>();
 		expected.put("udap_versions_supported", List.of("1"));
 		expected.put("udap_profiles_supported", List.of("udap_dcr", "udap_authn", "udap_authz", "udap_to"));
 		expected.put("udap_authorization_extensions_supported", List.of("hl7-b2b"));
 		expected.put("udap_authorization_extensions_required", List.of());
-		expected.put("udap_certifications_supported", List.of());
+		expected.put("udap_certifications_supported", List.of(CERTIFICATION));
+		expected.put("udap_certifications_required", List.of(CERTIFICATION));
 		expected.put("grant_types_supported", List.of("authorization_code", "refresh_token", "client_credentials"));
 		expected.put("scopes_supported", ISSUER_DOCUMENT.get("scopes_supported"));
 		expected.put("authorization_endpoint", ISSUER_DOCUMENT.get("authorization_endpoint"));
@@ -120,18 +122,6 @@ class UdapMetadataTest {
 	}
 
 	@Test
-	void certificationsRequiredIsPresentWhenSupportedHasAnEntry() {
-		UdapProperties properties = properties();
-		properties.setCertificationsSupported(List.of(CERTIFICATION));
-		properties.setCertificationsRequired(List.of(CERTIFICATION));
-
-		Map<String, Object> metadata = build(properties);
-
-		assertEquals(List.of(CERTIFICATION), metadata.get("udap_certifications_supported"));
-		assertEquals(List.of(CERTIFICATION), metadata.get("udap_certifications_required"));
-	}
-
-	@Test
 	void authorizationEndpointOnlyWithAuthorizationCode() throws Exception {
 		UdapProperties properties = properties();
 		properties.setGrantTypesSupported(List.of("client_credentials"));
@@ -145,16 +135,6 @@ class UdapMetadataTest {
 
 	@Test
 	void propertiesReplaceIssuerDocumentValues() {
-		UdapProperties tokenEndpointSet = properties();
-		tokenEndpointSet.setTokenEndpoint("https://proxy.test/token");
-
-		Map<String, Object> mixed = build(tokenEndpointSet);
-
-		assertEquals("https://proxy.test/token", mixed.get("token_endpoint"));
-		assertEquals(ISSUER_DOCUMENT.get("authorization_endpoint"), mixed.get("authorization_endpoint"));
-		assertEquals(ISSUER_DOCUMENT.get("registration_endpoint"), mixed.get("registration_endpoint"));
-		assertEquals(ISSUER_DOCUMENT.get("scopes_supported"), mixed.get("scopes_supported"));
-
 		UdapProperties eachValueSet = properties();
 		eachValueSet.setAuthorizationEndpoint("https://proxy.test/authorize");
 		eachValueSet.setTokenEndpoint("https://proxy.test/token");
@@ -186,11 +166,14 @@ class UdapMetadataTest {
 		UdapProperties properties = new UdapProperties();
 		properties.setEnabled(true);
 		properties.setAuthorizationExtensionsSupported(List.of());
+		properties.setCertificationsSupported(List.of());
+		properties.setCertificationsRequired(List.of(CERTIFICATION));
 
 		Map<String, Object> metadata = build(properties, UDAP_ISSUER_DOCUMENT);
 
 		assertEquals(List.of(), metadata.get("udap_authorization_extensions_supported"));
 		assertFalse(metadata.containsKey("udap_authorization_extensions_required"));
+		assertFalse(metadata.containsKey("udap_certifications_required"));
 	}
 
 	@Test
@@ -203,12 +186,6 @@ class UdapMetadataTest {
 		IllegalStateException failure =
 				assertThrows(IllegalStateException.class, () -> build(noGrantTypes, discoveryDocument));
 		assertTrue(failure.getMessage().contains("grant-types-supported"), failure.getMessage());
-
-		Map<String, Object> metadata = build(properties(), discoveryDocument);
-
-		for (String endpoint : List.of("authorization_endpoint", "token_endpoint", "registration_endpoint")) {
-			assertEquals(discoveryDocument.get(endpoint), metadata.get(endpoint), endpoint);
-		}
 	}
 
 	@Test

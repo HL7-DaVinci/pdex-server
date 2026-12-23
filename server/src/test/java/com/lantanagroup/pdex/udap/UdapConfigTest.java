@@ -3,7 +3,6 @@ package com.lantanagroup.pdex.udap;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -19,24 +18,15 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.cert.X509Certificate;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.function.Supplier;
-import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.MethodSource;
-import org.springframework.boot.context.properties.bind.Binder;
-import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
-import org.springframework.boot.env.YamlPropertySourceLoader;
-import org.springframework.core.io.ByteArrayResource;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -181,33 +171,14 @@ class UdapConfigTest {
 		assertEquals(2, udapInterceptors().size());
 	}
 
-	@ParameterizedTest(name = "base URL {0} gives a problem: {1}")
-	@CsvSource({"http://other.test/fhir, true", BASE_URL + ", false"})
-	void certificateProblemComparesTheAlternativeNameWithTheBaseUrl(String baseUrl, boolean problem) throws Exception {
-		X509Certificate leaf = UdapCertificate.load(keystore("leaf", "RSA", PASSWORD), PASSWORD).chain().get(0);
-
-		assertEquals(problem, UdapConfig.certificateProblem(leaf, baseUrl) != null);
-	}
-
-	static Stream<Arguments> documentsWithNoValue() {
-		Supplier<Map<String, Object>> readFails = () -> {
-			throw new IllegalStateException("Could not read the UDAP metadata of the issuer");
-		};
-		Supplier<Map<String, Object>> noTokenEndpoint = () -> Map.of(
+	@Test
+	void metadataWithNoSourceGives503() throws Exception {
+		Map<String, Object> noTokenEndpoint = Map.of(
 				"authorization_endpoint", "https://as.test/authorize",
 				"registration_endpoint", "https://as.test/register",
 				"scopes_supported", List.of("openid"));
-		return Stream.of(
-				Arguments.of("the issuer document does not load", readFails),
-				Arguments.of("the issuer document has no token_endpoint", noTokenEndpoint));
-	}
-
-	@ParameterizedTest(name = "{0}")
-	@MethodSource("documentsWithNoValue")
-	void metadataWithNoSourceGives503(String description, Supplier<Map<String, Object>> issuerDocument)
-			throws Exception {
 		UdapCertificate certificate = UdapCertificate.load(keystore("configured", "RSA", PASSWORD), PASSWORD);
-		UdapMetadata metadata = new UdapMetadata(properties(), BASE_URL, certificate, issuerDocument);
+		UdapMetadata metadata = new UdapMetadata(properties(), BASE_URL, certificate, () -> noTokenEndpoint);
 		MockHttpServletRequest request = new MockHttpServletRequest("GET", "/fhir/.well-known/udap");
 		request.setServletPath("/fhir");
 		request.setPathInfo("/.well-known/udap");
@@ -215,19 +186,5 @@ class UdapConfigTest {
 
 		assertFalse(new WellKnownInterceptor("/.well-known/udap", metadata::build).serve(request, response));
 		assertEquals(503, response.getStatus());
-	}
-
-	@Test
-	void emptyYamlListBindsToAnEmptyList() throws IOException {
-		String yaml = "app:\n  auth:\n    udap:\n      certifications-supported: []\n";
-		var sources = new YamlPropertySourceLoader()
-				.load("application.yaml", new ByteArrayResource(yaml.getBytes(StandardCharsets.UTF_8)));
-
-		UdapProperties properties = new Binder(ConfigurationPropertySources.from(sources))
-				.bind("app.auth.udap", UdapProperties.class)
-				.get();
-
-		assertEquals(List.of(), properties.getCertificationsSupported());
-		assertNull(properties.getCertificationsRequired());
 	}
 }

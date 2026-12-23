@@ -1,4 +1,3 @@
-import type { QueryMeta } from "@tanstack/react-query";
 import type { FhirResource } from "fhir/r4";
 import { useState } from "react";
 import type { TablePaginationProps } from "@/components/table-pagination";
@@ -11,10 +10,12 @@ import { useFhirServer } from "./use-fhir-server";
 
 const DEFAULT_PAGE_SIZE = 50;
 
+export const NAME_SORT = { _sort: "family,given" };
+
 export function usePagedSearch<T extends FhirResource>(
   resourceType: T["resourceType"],
   params: Record<string, string>,
-  options?: { meta?: QueryMeta; headers?: HeadersInit },
+  options?: { headers?: HeadersInit },
 ) {
   const { serverUrl } = useFhirServer();
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
@@ -37,7 +38,8 @@ export function usePagedSearch<T extends FhirResource>(
     params,
     pageUrl,
     pageSize,
-    options?.meta,
+    // Each caller shows the error in the page
+    { handledErrors: "all" },
     options?.headers,
   );
 

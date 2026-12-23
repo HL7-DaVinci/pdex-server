@@ -1,26 +1,23 @@
 import { Link } from "@tanstack/react-router";
 import type { Group } from "fhir/r4";
-import { ClinicalTable } from "@/components/clinical-table";
 import { ReferenceName } from "@/components/member/record-source";
+import { type PagedSearchState, PagedTable } from "@/components/paged-table";
 import { referenceText } from "@/lib/group-format";
 import { listMember } from "@/lib/treatment-relationship";
 
 export function ListTable({
-  lists,
+  search,
   selected,
-  loading,
   showPayer,
 }: {
-  lists: Group[];
+  search: PagedSearchState<Group>;
   selected: string | undefined;
-  loading: boolean;
   showPayer: boolean;
 }) {
   return (
-    <ClinicalTable
-      loading={loading}
-      data={lists}
-      keyExtractor={(group, index) => group.id ?? index}
+    <PagedTable
+      search={search}
+      errorFallback="Failed to search the lists"
       emptyMessage="No treatment relationship lists found."
       columns={[
         {

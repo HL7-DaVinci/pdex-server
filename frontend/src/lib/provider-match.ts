@@ -37,7 +37,7 @@ export type GroupBucket =
 
 export const PROVIDER_PATIENT_ID_SYSTEM =
   "http://example.org/provider-org/patient-ids";
-const NPI_SYSTEM = "http://hl7.org/fhir/sid/us-npi";
+export const NPI_SYSTEM = "http://hl7.org/fhir/sid/us-npi";
 const REQUEST_PROFILE =
   "http://hl7.org/fhir/us/davinci-pdex/StructureDefinition/provider-parameters-multi-member-match-bundle-in";
 const ATTESTATION_POLICY = "https://example.org/provider-attestation-policy";
@@ -626,10 +626,13 @@ export function missingCountText(count: number): string {
   return `${count} required ${count === 1 ? "element" : "elements"} missing`;
 }
 
+export function emptyCountText(count: number): string {
+  return `${count} empty ${count === 1 ? "field" : "fields"}`;
+}
+
 export function memberLabel(block: MemberBlock): string {
   const { family, given } = fieldsFromBlock(block);
-  if (family && given) return `${family}, ${given}`;
-  return family || given || "(no name)";
+  return [given, family].filter(Boolean).join(" ") || "(no name)";
 }
 
 export function requestSummary(blocks: MemberBlock[]): string {

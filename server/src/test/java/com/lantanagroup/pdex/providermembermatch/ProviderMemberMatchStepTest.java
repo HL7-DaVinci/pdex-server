@@ -10,6 +10,7 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.io.InputStream;
@@ -95,6 +96,48 @@ class ProviderMemberMatchStepTest {
   }
 
   @Test
+  void cancelledJobStoresNoGroupAndNoFileAndAcceptsNothing() throws Exception {
+    Run run = new Run(oneMember(), null, true, null, true);
+
+    verifyNoInteractions(run.groupDao, run.binaryDao, run.sink);
+  }
+
+  @Test
+  void failedEvaluationFailsTheJob() throws Exception {
+    Parameters request = oneMember();
+    Patient submitted = (Patient) request.getParameterFirstRep().getPart().stream()
+        .filter(p -> "MemberPatient".equals(p.getName())).findFirst().orElseThrow().getResource();
+
+    JobExecutionFailedException e = assertThrows(JobExecutionFailedException.class,
+        () -> new Run(request, null, true, daoRegistry -> {
+          optedOutMember(daoRegistry, submitted);
+          when(daoRegistry.getResourceDao(Consent.class).search(any(SearchParameterMap.class), any(RequestDetails.class)))
+              .thenThrow(new IllegalStateException("The Consent search reached the limit"));
+        }));
+    assertTrue(e.getMessage().contains("MemberBundle[1] (member id LHP-204817): IllegalStateException: "
+        + "The Consent search reached the limit"), e.getMessage());
+  }
+
+  @Test
+  void payorThatNamesNoPayerIsOnEachGroupWithoutItsReference() throws Exception {
+    Reference displayOnly = new Reference().setDisplay("Lakeshore Health Plan");
+    Reference withIdentifier = new Reference("Organization/provider-a")
+        .setIdentifier(new Identifier().setSystem("http://hl7.org/fhir/sid/us-npi").setValue("1999900016"));
+    for (Reference sent : List.of(displayOnly, withIdentifier)) {
+      Parameters request = oneMember();
+      Coverage coverage = (Coverage) request.getParameterFirstRep().getPart().stream()
+          .filter(p -> "CoverageToMatch".equals(p.getName())).findFirst().orElseThrow().getResource();
+      coverage.setPayor(new ArrayList<>(List.of(sent)));
+
+      for (Group group : new Run(request, null).groups()) {
+        assertNull(group.getManagingEntity().getReference());
+        assertEquals(sent.getDisplay(), group.getManagingEntity().getDisplay());
+        assertEquals(sent.getIdentifier().getValue(), group.getManagingEntity().getIdentifier().getValue());
+      }
+    }
+  }
+
+  @Test
   void ownerGoesOnEachGroupAndEachFileGetsTheOwnerAndTypeLabels() throws Exception {
     Run run = new Run(oneMember(), "urn:org:a");
 
@@ -148,6 +191,8 @@ class ProviderMemberMatchStepTest {
     assertEquals("Parameters.parameter[1]", reasons.get(0).getIssueFirstRep().getExpression().get(0).getValue());
     assertTrue(reasons.get(0).getIssueFirstRep().getDiagnostics()
         .endsWith("the payor is not the payer of the request"), reasons.get(0).getIssueFirstRep().getDiagnostics());
+    assertEquals(List.of("Group", "Parameters"),
+        new Run(oneMember(), null, true, daoRegistry -> optedOutMember(daoRegistry, submitted)).acceptedTypes());
   }
 
   /** The first member of the fixture is the stored Patient p1, and p1 has a provider-access deny for payer-a. */
@@ -229,6 +274,10 @@ class ProviderMemberMatchStepTest {
       assertTrue(ProviderAccessOwner.holdsOwner(group, "urn:org:a"));
       assertTrue(!ProviderAccessOwner.holdsOwner(group, "urn:org:b"));
     }
+    attestation.addOrganization().getIdentifier().setSystem("http://hl7.org/fhir/sid/us-npi").setValue("1999900024");
+    for (Group group : new Run(request, null).groups()) {
+      assertEquals("1999900024", group.getIdentifierFirstRep().getValue());
+    }
   }
 
   @Test
@@ -291,9 +340,13 @@ class ProviderMemberMatchStepTest {
       this(request, owner, reasonsEnabled, null);
     }
 
+    Run(Parameters request, String owner, boolean reasonsEnabled, Consumer<DaoRegistry> payerDaos) {
+      this(request, owner, reasonsEnabled, payerDaos, false);
+    }
+
     /** payerDaos, when given, adds the reads of the payer payer-a, and the job then has that payer. */
     @SuppressWarnings("unchecked")
-    Run(Parameters request, String owner, boolean reasonsEnabled, Consumer<DaoRegistry> payerDaos) {
+    Run(Parameters request, String owner, boolean reasonsEnabled, Consumer<DaoRegistry> payerDaos, boolean cancelled) {
       groupDao = mock(IFhirResourceDao.class);
       DaoMethodOutcome createdGroup = new DaoMethodOutcome();
       createdGroup.setId(new IdType("Group/1/_history/1"));
@@ -309,7 +362,9 @@ class ProviderMemberMatchStepTest {
         payerDaos.accept(daoRegistry);
       }
       IJobCoordinator jobCoordinator = mock(IJobCoordinator.class);
-      when(jobCoordinator.getInstance("job-1")).thenReturn(new JobInstance());
+      JobInstance stored = new JobInstance();
+      stored.setCancelled(cancelled);
+      when(jobCoordinator.getInstance("job-1")).thenReturn(stored);
 
       ProviderMemberMatchStep step = new ProviderMemberMatchStep();
       ReflectionTestUtils.setField(step, "fhirContext", ctx);

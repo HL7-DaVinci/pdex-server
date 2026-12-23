@@ -1,17 +1,7 @@
-import { Check, Code, Copy, Loader2 } from "lucide-react";
-import {
-  lazy,
-  memo,
-  Suspense,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import { toast } from "sonner";
-import { ErrorBoundary } from "@/components/error-boundary";
-import { Button } from "@/components/ui/button";
+import { Code } from "lucide-react";
+import { memo, useCallback, useMemo, useState } from "react";
+import { CopyButton } from "@/components/copy-button";
+import { MonacoPane } from "@/components/monaco-pane";
 import {
   Dialog,
   DialogContent,
@@ -19,11 +9,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { useTheme } from "@/hooks/use-theme";
-
-const MonacoEditor = lazy(() =>
-  import("@monaco-editor/react").then((mod) => ({ default: mod.Editor })),
-);
 
 export interface JsonViewerData {
   data: unknown;
@@ -59,10 +44,6 @@ export const JsonViewerDialog = memo(function JsonViewerDialog({
   description,
   onClose,
 }: JsonViewerDialogProps) {
-  const { effectiveTheme } = useTheme();
-  const [copied, setCopied] = useState(false);
-  const copyTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
   const jsonString = useMemo(
     () => (data ? JSON.stringify(data, null, 2) : ""),
     [data],
@@ -82,37 +63,6 @@ export const JsonViewerDialog = memo(function JsonViewerDialog({
     description ??
     (isFhirLike(data) && !title ? "Raw JSON representation" : undefined);
 
-  const monacoTheme = effectiveTheme === "dark" ? "vs-dark" : "light";
-
-  useEffect(() => {
-    return () => {
-      if (copyTimeoutRef.current) {
-        clearTimeout(copyTimeoutRef.current);
-      }
-    };
-  }, []);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally reset copied state when data changes
-  useEffect(() => {
-    setCopied(false);
-  }, [displayTitle]);
-
-  const handleCopy = useCallback(async () => {
-    if (!jsonString) return;
-
-    try {
-      await navigator.clipboard.writeText(jsonString);
-      setCopied(true);
-      toast.success("JSON copied to clipboard");
-      if (copyTimeoutRef.current) {
-        clearTimeout(copyTimeoutRef.current);
-      }
-      copyTimeoutRef.current = setTimeout(() => setCopied(false), 2000);
-    } catch {
-      toast.error("Failed to copy to clipboard");
-    }
-  }, [jsonString]);
-
   if (!data) return null;
 
   return (
@@ -120,69 +70,28 @@ export const JsonViewerDialog = memo(function JsonViewerDialog({
       <DialogContent className="max-w-full w-[90vw] h-[90vh] flex flex-col">
         <DialogHeader className="shrink-0">
           <div className="flex items-center justify-between">
-            <div>
+            <div className="min-w-0 wrap-anywhere">
               <DialogTitle className="flex items-center gap-2">
                 <Code className="h-4 w-4" />
                 {displayTitle}
               </DialogTitle>
               <DialogDescription>{displayDescription}</DialogDescription>
             </div>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleCopy}
-              className="mr-8"
-            >
-              {copied ? (
-                <>
-                  <Check className="h-4 w-4 mr-1" />
-                  Copied
-                </>
-              ) : (
-                <>
-                  <Copy className="h-4 w-4 mr-1" />
-                  Copy
-                </>
-              )}
-            </Button>
+            <CopyButton text={jsonString} size="sm" className="mr-8" />
           </div>
         </DialogHeader>
         <div className="flex-1 min-h-0 border rounded-md overflow-hidden">
-          <ErrorBoundary
+          <MonacoPane
+            label={displayTitle}
             fallback={
-              <div className="flex flex-col items-center justify-center h-full text-muted-foreground">
-                <p className="text-sm">Failed to load JSON editor</p>
-                <pre className="mt-2 p-4 bg-muted rounded text-xs overflow-auto max-w-full">
-                  {jsonString}
-                </pre>
-              </div>
+              <pre className="h-full overflow-auto p-3 font-mono text-xs">
+                {jsonString}
+              </pre>
             }
-          >
-            <Suspense
-              fallback={
-                <div className="flex items-center justify-center h-full">
-                  <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-                </div>
-              }
-            >
-              <MonacoEditor
-                height="100%"
-                language="json"
-                value={jsonString}
-                theme={monacoTheme}
-                options={{
-                  readOnly: true,
-                  minimap: { enabled: false },
-                  fontSize: 13,
-                  lineNumbers: "on",
-                  scrollBeyondLastLine: false,
-                  wordWrap: "on",
-                  folding: true,
-                  automaticLayout: true,
-                }}
-              />
-            </Suspense>
-          </ErrorBoundary>
+            language="json"
+            value={jsonString}
+            options={{ readOnly: true }}
+          />
         </div>
       </DialogContent>
     </Dialog>

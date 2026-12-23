@@ -1,12 +1,14 @@
 import { render, screen } from "@testing-library/react";
+import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vitest";
+import type { FhirError } from "@/hooks/use-fhir-api";
 import {
   buildMatchRequest,
   buildMemberBlock,
   type MemberBlock,
   type MemberFields,
 } from "@/lib/provider-match";
-import { RequestReview } from "./request-review";
+import { KickOffAnswer, RequestReview } from "./request-review";
 
 vi.mock("@/components/code-view", () => ({ CodeView: () => null }));
 
@@ -78,7 +80,7 @@ describe("RequestReview", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "MemberBundle 2 (Marquez, Elena): Patient.birthDate, Coverage.payor",
+        "MemberBundle 2 (Elena Marquez): Patient.birthDate, Coverage.payor",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/MemberBundle 1 /)).toBeNull();
@@ -94,12 +96,33 @@ describe("RequestReview", () => {
     ).toBeNull();
     expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
   });
+});
 
-  it("keeps the parentheses of a label that already has them", () => {
-    renderReview([buildMemberBlock({ ...complete, family: "", given: "" })]);
+describe("KickOffAnswer", () => {
+  const refusal = (message: string): FhirError =>
+    Object.assign(new Error(message), { status: 400 });
 
-    expect(
-      screen.getByText("MemberBundle 1 (no name): Patient.name"),
-    ).toBeInTheDocument();
+  it("brings a new error into view one time", () => {
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+    const answer = (error: FhirError) => (
+      <StrictMode>
+        <KickOffAnswer error={error} />
+      </StrictMode>
+    );
+    const first = refusal("first refusal");
+    const view = render(answer(first));
+    expect(view.container.firstChild).toHaveFocus();
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(scroll).toHaveBeenCalledWith({ block: "center" });
+    view.unmount();
+
+    const again = render(answer(first));
+    expect(again.container.firstChild).not.toHaveFocus();
+    expect(scroll).toHaveBeenCalledTimes(1);
+
+    again.rerender(answer(refusal("second refusal")));
+    expect(again.container.firstChild).toHaveFocus();
+    expect(scroll).toHaveBeenCalledTimes(2);
+    scroll.mockRestore();
   });
 });

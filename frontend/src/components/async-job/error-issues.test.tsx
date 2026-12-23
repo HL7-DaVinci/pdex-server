@@ -164,7 +164,7 @@ describe("ErrorIssues", () => {
     renderIssues([file("errors")]);
 
     expect(await screen.findByRole("alert")).toBeInTheDocument();
-    expect(screen.queryByText("No issues in the error file")).toBeNull();
+    expect(screen.queryByText("No issues in the error file.")).toBeNull();
     expect(screen.queryByRole("table")).toBeNull();
   });
 
@@ -175,7 +175,7 @@ describe("ErrorIssues", () => {
     renderIssues([file("errors")]);
 
     expect(
-      await screen.findByText("No issues in the error file"),
+      await screen.findByText("No issues in the error file."),
     ).toBeInTheDocument();
   });
 

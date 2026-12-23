@@ -1,8 +1,7 @@
 import type { Consent, Coverage, Organization, Reference } from "fhir/r4";
 import { useId, useState } from "react";
-import { ClinicalTable } from "@/components/clinical-table";
+import { PagedTable } from "@/components/paged-table";
 import { QueryError } from "@/components/query-error";
-import { TablePagination } from "@/components/table-pagination";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -268,8 +267,7 @@ export function PayerToPayer({
   const currentPayer = useOrganization(plan ?? undefined);
   const save = useSavePayerToPayerConsent(memberId);
   const { serverUrl } = useFhirServer();
-  const { records, isLoading, isError, error, pagination } =
-    usePagedSearch<Coverage>("Coverage", { patient: memberId });
+  const search = usePagedSearch<Coverage>("Coverage", { patient: memberId });
   const current: OrganizationTarget = {
     reference: plan?.reference,
     organization: currentPayer.data ?? undefined,
@@ -286,9 +284,7 @@ export function PayerToPayer({
       aria-labelledby={headingId}
       className="mt-12 space-y-4 border-t-2 pt-6"
     >
-      <h3 id={headingId} className="text-sm font-semibold">
-        Payer-to-payer exchange (opt-in)
-      </h3>
+      <h3 id={headingId}>Payer-to-payer exchange (opt-in)</h3>
       <p className="text-sm">
         Retrieval of data from another plan is off unless the patient opts in.
       </p>
@@ -297,96 +293,84 @@ export function PayerToPayer({
         the time in which the health plan can retrieve the data.
       </p>
       {!plan && (
-        <p className="text-sm text-destructive">
+        <p className="text-sm text-destructive-text">
           No health plan found for this member
         </p>
       )}
       <h4 className="text-sm font-medium text-muted-foreground">
         Plans (Coverage)
       </h4>
-      {isError ? (
-        <QueryError error={error} fallback="Failed to load plans" />
-      ) : (
-        <>
-          <ClinicalTable
-            loading={isLoading}
-            data={records}
-            keyExtractor={(coverage, index) => coverage.id ?? index}
-            emptyMessage="No Coverage on record."
-            columns={[
-              {
-                header: "ID",
-                accessor: (coverage) => (
-                  <ResourceRef resource={coverage} idOnly />
-                ),
-              },
-              {
-                header: "Payer",
-                accessor: (coverage) => (
-                  <ReferenceName
-                    reference={
-                      organizationPayor(coverage) ?? coverage.payor?.[0]
-                    }
-                  />
-                ),
-              },
-              {
-                header: "Member ID",
-                accessor: (coverage) => coverage.subscriberId,
-              },
-              { header: "Status", accessor: (coverage) => coverage.status },
-              {
-                header: "Period",
-                accessor: (coverage) => formatPeriod(coverage.period),
-              },
-              {
-                header: "Last updated",
-                accessor: (coverage) =>
-                  formatInstant(coverage.meta?.lastUpdated),
-              },
-              {
-                header: "State",
-                accessor: (coverage) =>
-                  isSelected(coverage) ? (
-                    "selected health plan"
-                  ) : (
-                    <PlanState
-                      coverage={coverage}
-                      consents={consents.data}
-                      current={current}
-                    />
-                  ),
-              },
-              {
-                header: "Consent",
-                accessor: (coverage) =>
-                  isSelected(coverage) ? null : (
-                    <PlanConsent
-                      coverage={coverage}
-                      consents={consents.data}
-                      current={current}
-                    />
-                  ),
-              },
-              {
-                header: "Action",
-                accessor: (coverage) =>
-                  isSelected(coverage) ? null : (
-                    <PlanAction
-                      coverage={coverage}
-                      consents={consents.data}
-                      memberId={memberId}
-                      planReference={plan?.reference}
-                      currentPayer={currentPayer.data ?? undefined}
-                      save={save}
-                    />
-                  ),
-              },
-            ]}
-          />
-          <TablePagination {...pagination} />
-        </>
-      )}
+      <QueryError error={consents.error} />
+      <PagedTable
+        search={search}
+        errorFallback="Failed to load plans"
+        emptyMessage="No Coverage on record."
+        columns={[
+          {
+            header: "ID",
+            accessor: (coverage) => <ResourceRef resource={coverage} idOnly />,
+          },
+          {
+            header: "Payer",
+            accessor: (coverage) => (
+              <ReferenceName
+                reference={organizationPayor(coverage) ?? coverage.payor?.[0]}
+              />
+            ),
+          },
+          {
+            header: "Member ID",
+            accessor: (coverage) => coverage.subscriberId,
+          },
+          { header: "Status", accessor: (coverage) => coverage.status },
+          {
+            header: "Period",
+            accessor: (coverage) => formatPeriod(coverage.period),
+          },
+          {
+            header: "Last updated",
+            accessor: (coverage) => formatInstant(coverage.meta?.lastUpdated),
+          },
+          {
+            header: "State",
+            accessor: (coverage) =>
+              isSelected(coverage) ? (
+                "selected health plan"
+              ) : (
+                <PlanState
+                  coverage={coverage}
+                  consents={consents.data}
+                  current={current}
+                />
+              ),
+          },
+          {
+            header: "Consent",
+            accessor: (coverage) =>
+              isSelected(coverage) ? null : (
+                <PlanConsent
+                  coverage={coverage}
+                  consents={consents.data}
+                  current={current}
+                />
+              ),
+          },
+          {
+            header: "Action",
+            accessor: (coverage) =>
+              isSelected(coverage) ? null : (
+                <PlanAction
+                  coverage={coverage}
+                  consents={consents.data}
+                  memberId={memberId}
+                  planReference={plan?.reference}
+                  currentPayer={currentPayer.data ?? undefined}
+                  save={save}
+                />
+              ),
+          },
+        ]}
+      />
       <h4 className="text-sm font-medium text-muted-foreground">
         Opt-in records (Consent)
       </h4>

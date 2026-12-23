@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -14,12 +13,6 @@ import ca.uhn.fhir.jpa.starter.Application;
 import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
-import jakarta.servlet.Filter;
-import jakarta.servlet.ReadListener;
-import jakarta.servlet.ServletInputStream;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletRequestWrapper;
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -53,9 +46,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.boot.web.servlet.FilterRegistrationBean;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -87,7 +77,6 @@ import org.springframework.test.context.DynamicPropertySource;
 			"management.health.elasticsearch.enabled=false",
 			"spring.jpa.properties.hibernate.search.backend.directory.type=local-heap"
 		})
-@Import(FrontendProxyControllerIT.ShortBodyFilterConfiguration.class)
 class FrontendProxyControllerIT {
 
 	private static final byte[] GZIP_BODY = gzip("{\"resourceType\":\"Bundle\",\"type\":\"searchset\"}");
@@ -96,7 +85,6 @@ class FrontendProxyControllerIT {
 	// Shorter than the Content-Length of the truncated path by less than the size of an error page.
 	private static final byte[] TRUNCATED_BODY = "x".repeat(990).getBytes(UTF_8);
 	private static final int TRUNCATED_LENGTH = 1000;
-	private static final String SHORT_BODY = "X-Test-Short-Body";
 	private static final String EVIL_ORIGIN = "https://evil.example";
 
 	private static final Stub LISTED;
@@ -132,14 +120,16 @@ class FrontendProxyControllerIT {
 
 	@Test
 	void forwardsMethodPathQueryAndBody() throws Exception {
-		HttpResponse<String> read = send(HttpRequest.newBuilder(proxy(LISTED.base() + "/fhir/Patient?name=Smith&_count=2")));
+		// The query has characters that java.net.URI refuses, and the upstream must get their meaning unchanged.
+		String search = LISTED.base() + "/fhir/Patient?identifier=http://sys|123&name=Smith\\,John&given=Mary Ann";
+		HttpResponse<String> read = send(HttpRequest.newBuilder(proxy(search)));
 		assertEquals(200, read.statusCode());
 		assertEquals("GET /fhir/Patient", read.body());
 
 		Received get = LISTED.only();
 		assertEquals("GET", get.method());
 		assertEquals("/fhir/Patient", get.path());
-		assertEquals("name=Smith&_count=2", get.query());
+		assertEquals(Map.of("identifier", "http://sys|123", "name", "Smith\\,John", "given", "Mary Ann"), get.decodedQuery());
 		assertEquals(0, get.body().length);
 
 		// A browser sends Origin with each of these methods.
@@ -287,16 +277,6 @@ class FrontendProxyControllerIT {
 	}
 
 	@Test
-	void keepsFhirQueryCharacters() throws Exception {
-		String destination = LISTED.base() + "/fhir/Patient?identifier=http://sys|123&name=Smith\\,John&given=Mary Ann";
-		assertEquals(200, send(HttpRequest.newBuilder(proxy(destination))).statusCode());
-		Map<String, String> query = LISTED.only().decodedQuery();
-		assertEquals("http://sys|123", query.get("identifier"));
-		assertEquals("Smith\\,John", query.get("name"));
-		assertEquals("Mary Ann", query.get("given"));
-	}
-
-	@Test
 	void relaysBodylessResponses() throws Exception {
 		HttpResponse<String> empty = send(HttpRequest.newBuilder(proxy(LISTED.base() + "/fhir/empty")));
 		assertEquals(204, empty.statusCode());
@@ -369,10 +349,11 @@ class FrontendProxyControllerIT {
 		String multipartBody = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"family\"\r\n\r\nSmith\r\n--"
 				+ boundary + "--\r\n";
 		List<HttpResponse<String>> refused = List.of(
-				send(formRequest("PUT", BodyPublishers.ofString(form))),
-				send(formRequest("DELETE", BodyPublishers.ofString(form))),
-				// A body publisher with no length sends the body chunked.
-				send(formRequest("PUT", BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(form.getBytes(UTF_8))))),
+				send(HttpRequest.newBuilder(proxy(LISTED.base() + "/fhir/early"))
+						// With no length, the client sends the body chunked.
+						.PUT(BodyPublishers.fromPublisher(BodyPublishers.ofString(form)))
+						.header("Content-Type", "application/x-www-form-urlencoded")
+						.header("Origin", origin())),
 				send(HttpRequest.newBuilder(proxy(LISTED.base() + "/fhir/early"))
 						.POST(BodyPublishers.ofString(multipartBody))
 						.header("Content-Type", "multipart/form-data; boundary=" + boundary)
@@ -385,12 +366,8 @@ class FrontendProxyControllerIT {
 				.header("Origin", origin()));
 
 		for (HttpResponse<String> response : refused) {
-			String request = response.request().method() + " " + response.request().headers().firstValue("Content-Type").orElse("")
-					+ " length=" + response.request().bodyPublisher().map(HttpRequest.BodyPublisher::contentLength).orElse(0L);
-			assertEquals(400, response.statusCode(), request);
-			assertEquals(FrontendProxyController.INCOMPLETE_BODY, response.body(), request);
-			assertEquals(Optional.of("nosniff"), response.headers().firstValue("X-Content-Type-Options"), request);
-			assertEquals(Optional.of("sandbox"), response.headers().firstValue("Content-Security-Policy"), request);
+			assertEquals(400, response.statusCode());
+			assertEquals(FrontendProxyController.INCOMPLETE_BODY, response.body());
 		}
 		// The stub received nothing for the refused requests, not even a head.
 		assertEquals(List.of("GET /fhir/Patient", "POST /fhir/Patient/_search"),
@@ -399,33 +376,6 @@ class FrontendProxyControllerIT {
 		assertEquals("GET /fhir/Patient", next.body());
 		assertEquals(200, post.statusCode(), post.body());
 		assertEquals(form, new String(LISTED.last().body(), UTF_8));
-	}
-
-	private HttpRequest.Builder formRequest(String method, HttpRequest.BodyPublisher body) {
-		return HttpRequest.newBuilder(proxy(LISTED.base() + "/fhir/early"))
-				.method(method, body)
-				.header("Content-Type", "application/x-www-form-urlencoded")
-				.header("Origin", origin());
-	}
-
-	@Test
-	void refusesBodyThatEndsEarly() throws Exception {
-		// The test filter gives the proxy half of this body, and its stream is not finished before the read. The
-		// early path answers before it reads a body, so a reused connection would put the next request out of step.
-		HttpResponse<String> put = send(HttpRequest.newBuilder(proxy(LISTED.base() + "/fhir/early"))
-				.PUT(BodyPublishers.ofString("{\"resourceType\":\"Patient\",\"id\":\"1\"}"))
-				.header("Content-Type", "application/fhir+json")
-				.header("Origin", origin())
-				.header(SHORT_BODY, "true"));
-		HttpResponse<String> next = send(HttpRequest.newBuilder(proxy(LISTED.base() + "/fhir/Patient")));
-		assertEquals(400, put.statusCode(), put.body());
-		assertEquals(FrontendProxyController.INCOMPLETE_BODY, put.body());
-		assertEquals(200, next.statusCode(), next.body());
-		assertEquals("GET /fhir/Patient", next.body());
-		// The head of the refused PUT reached the stub, and the GET came on a different connection.
-		Received refused = LISTED.received.stream().filter(r -> "PUT".equals(r.method())).findFirst().orElseThrow();
-		Received get = LISTED.received.stream().filter(r -> "GET".equals(r.method())).findFirst().orElseThrow();
-		assertNotEquals(refused.port(), get.port());
 	}
 
 	@Test
@@ -452,15 +402,6 @@ class FrontendProxyControllerIT {
 			assertEquals(200, next.statusCode(), path);
 			assertEquals("GET /fhir/Patient", next.body(), path);
 		}
-	}
-
-	@Test
-	void configJsHasProxyAndNoExtraField() throws Exception {
-		HttpResponse<String> response = send(HttpRequest.newBuilder(URI.create(origin() + "/config.js")));
-		assertEquals(200, response.statusCode());
-		assertTrue(response.body().contains("\"proxy\":{\"passthrough\":true}"), response.body());
-		assertTrue(response.body().contains("{\"name\":\"Local\",\"url\":\"/fhir\"}"), response.body());
-		assertFalse(response.body().contains("s3"), response.body());
 	}
 
 	@Test
@@ -514,63 +455,7 @@ class FrontendProxyControllerIT {
 		return bytes.toByteArray();
 	}
 
-	/**
-	 * A filter that exists only in this test. For a request with the marker header, the body stream ends after half
-	 * of the declared bytes and reports that it is not finished before the read.
-	 */
-	// No @TestConfiguration: the component scan of the server would add this class to the context of each test.
-	static class ShortBodyFilterConfiguration {
-
-		@Bean
-		FilterRegistrationBean<Filter> shortBodyFilter() {
-			FilterRegistrationBean<Filter> registration = new FilterRegistrationBean<>((request, response, chain) -> {
-				HttpServletRequest http = (HttpServletRequest) request;
-				chain.doFilter(http.getHeader(SHORT_BODY) == null ? request : new ShortBodyRequest(http), response);
-			});
-			registration.addUrlPatterns("/proxy");
-			return registration;
-		}
-	}
-
-	private static final class ShortBodyRequest extends HttpServletRequestWrapper {
-
-		private final ServletInputStream body;
-
-		ShortBodyRequest(HttpServletRequest request) throws IOException {
-			super(request);
-			byte[] bytes = request.getInputStream().readAllBytes();
-			ByteArrayInputStream half = new ByteArrayInputStream(bytes, 0, bytes.length / 2);
-			this.body = new ServletInputStream() {
-				@Override
-				public boolean isFinished() {
-					return half.available() == 0;
-				}
-
-				@Override
-				public boolean isReady() {
-					return true;
-				}
-
-				@Override
-				public void setReadListener(ReadListener listener) {
-					throw new UnsupportedOperationException();
-				}
-
-				@Override
-				public int read() {
-					return half.read();
-				}
-			};
-		}
-
-		@Override
-		public ServletInputStream getInputStream() {
-			return body;
-		}
-	}
-
-	// The port is the source port of the proxy connection, so two requests with one port share a connection.
-	private record Received(String method, String path, String query, Headers headers, byte[] body, int port) {
+	private record Received(String method, String path, String query, Headers headers, byte[] body) {
 
 		Map<String, String> decodedQuery() {
 			Map<String, String> values = new HashMap<>();
@@ -635,7 +520,7 @@ class FrontendProxyControllerIT {
 				boolean early = "/fhir/early".equals(uri.getRawPath());
 				byte[] requestBody = early ? new byte[0] : exchange.getRequestBody().readAllBytes();
 				received.add(new Received(exchange.getRequestMethod(), uri.getRawPath(), uri.getRawQuery(),
-						exchange.getRequestHeaders(), requestBody, exchange.getRemoteAddress().getPort()));
+						exchange.getRequestHeaders(), requestBody));
 				Headers headers = exchange.getResponseHeaders();
 				switch (uri.getRawPath()) {
 					case "/fhir/truncated-length", "/fhir/truncated-chunked" -> {

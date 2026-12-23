@@ -226,23 +226,18 @@ describe("usePagedSearch meta", () => {
     vi.unstubAllGlobals();
   });
 
-  it("gives the meta of the options to the query", async () => {
+  it("always says that the caller handles the error", async () => {
     const queryClient = new QueryClient();
     const wrapper = ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     );
     const { result } = renderHook(
-      () =>
-        usePagedSearch<Encounter>(
-          "Encounter",
-          { patient: "1" },
-          { meta: { handledErrors: [403] } },
-        ),
+      () => usePagedSearch<Encounter>("Encounter", { patient: "1" }),
       { wrapper },
     );
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(queryClient.getQueryCache().getAll()[0].meta).toEqual({
-      handledErrors: [403],
+      handledErrors: "all",
     });
   });
 });

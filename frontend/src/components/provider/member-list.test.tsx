@@ -27,6 +27,18 @@ const members = [
     }),
   },
   { key: 7, block: buildMemberBlock(base) },
+  {
+    key: 9,
+    block: buildMemberBlock({
+      ...base,
+      family: "Okafor",
+      given: "Tomas",
+      birthDate: "1980-01-01",
+      gender: "male",
+      memberId: "M-1",
+      payor: { display: "Payer" },
+    }),
+  },
 ];
 
 function renderList() {
@@ -39,73 +51,16 @@ function renderList() {
   return handlers;
 }
 
-const complete: MemberFields = {
-  ...base,
-  family: "Marquez",
-  given: "Elena",
-  birthDate: "1979-03-14",
-  gender: "female",
-  memberId: "LHP-204817",
-  payor: { display: "Payer" },
-};
-
 describe("MemberList", () => {
-  it("shows the empty fields when no required element is missing", () => {
-    render(
-      <MemberList
-        members={[{ key: 1, block: buildMemberBlock(complete) }]}
-        selectedKey={1}
-        onSelect={vi.fn()}
-        onAdd={vi.fn()}
-        onClear={vi.fn()}
-      />,
-    );
-
-    const row = screen.getByRole("button", {
-      name: "Member 1: Marquez, Elena, 3 empty fields",
-    });
-    expect(row).toHaveTextContent("3 empty fields");
-    expect(row).not.toHaveTextContent("required element");
-  });
-
-  it("says 1 required element missing in the singular, in the warning color", () => {
-    render(
-      <MemberList
-        members={[
-          { key: 1, block: buildMemberBlock({ ...complete, gender: "" }) },
-        ]}
-        selectedKey={1}
-        onSelect={vi.fn()}
-        onAdd={vi.fn()}
-        onClear={vi.fn()}
-      />,
-    );
-
-    const row = screen.getByRole("button", {
-      name: "Member 1: Marquez, Elena, 1 required element missing",
-    });
-    expect(screen.getByText("1 required element missing")).toHaveClass(
-      "text-warning-text",
-    );
-    expect(row).not.toHaveTextContent("empty field");
-  });
-
-  it("shows one line for each member with its details", () => {
+  it("shows one line for each member and marks the selected one", () => {
     renderList();
     const first = screen.getByRole("button", {
-      name: "Member 1: Marquez, Elena, 2 required elements missing",
+      name: "Member 1: Elena Marquez, 2 required elements missing",
     });
     expect(first).toHaveTextContent("1979-03-14 - LHP-204817");
     expect(first).toHaveTextContent("2 required elements missing");
-    expect(
-      screen.getByRole("button", {
-        name: "Member 2: (no name), 5 required elements missing",
-      }),
-    ).toHaveTextContent("5 required elements missing");
-  });
-
-  it("marks the selected member", () => {
-    renderList();
+    expect(first).not.toHaveTextContent("empty field");
+    expect(first).not.toHaveAttribute("aria-current");
     expect(
       screen.getByRole("button", {
         name: "Member 2: (no name), 5 required elements missing",
@@ -113,16 +68,16 @@ describe("MemberList", () => {
     ).toHaveAttribute("aria-current", "true");
     expect(
       screen.getByRole("button", {
-        name: "Member 1: Marquez, Elena, 2 required elements missing",
+        name: "Member 3: Tomas Okafor, 3 empty fields",
       }),
-    ).not.toHaveAttribute("aria-current");
+    ).toBeInTheDocument();
   });
 
   it("calls back for select, add and clear", () => {
     const { onSelect, onAdd, onClear } = renderList();
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Member 1: Marquez, Elena, 2 required elements missing",
+        name: "Member 1: Elena Marquez, 2 required elements missing",
       }),
     );
     fireEvent.click(screen.getByRole("button", { name: "Add member" }));

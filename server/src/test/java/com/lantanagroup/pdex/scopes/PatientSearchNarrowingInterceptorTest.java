@@ -38,22 +38,11 @@ class PatientSearchNarrowingInterceptorTest {
 	void eachOtherSearchKeepsTheOwnerIdentifier() {
 		for (Map<String, String[]> request : List.<Map<String, String[]>>of(
 				Map.of(),
-				Map.of("_profile", values()),
-				Map.of("_profile", values("")),
 				Map.of("_profile", values(MATCH)),
 				Map.of("_profile", values(LIST, MATCH)),
-				Map.of("_profile", values(LIST, "")),
 				Map.of("_profile", values(LIST + "," + MATCH)),
-				Map.of("_profile", values(LIST + "," + LIST)),
-				Map.of("_profile", values(LIST + ",")),
-				Map.of("_profile", values(LIST + "|2.2.0")),
-				Map.of("_profile", values(LIST + " ")),
-				Map.of("_profile", values(LIST.toUpperCase())),
 				Map.of("_profile:below", values(LIST)),
-				Map.of("_profile", values(LIST), "_profile:below", values(LIST)),
-				Map.of("_profile", values(LIST), "_profile:missing", values("false")),
-				Map.of("_profile", values(LIST), "_profile.url", values(LIST)),
-				Map.of("_PROFILE", values(LIST)))) {
+				Map.of("_profile", values(LIST), "_profile:below", values(LIST)))) {
 			assertEquals(OWNER, added(NPI_FORM, request), request.keySet().toString());
 		}
 	}

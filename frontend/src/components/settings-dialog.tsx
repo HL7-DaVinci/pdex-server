@@ -1,12 +1,14 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { CheckCircle, Loader2, Server, XCircle } from "lucide-react";
+import { Server } from "lucide-react";
 import { useRef, useState } from "react";
 import {
   HeaderEditor,
   headerEditorError,
   validCustomHeaders,
 } from "@/components/header-editor";
-import { SignInSection } from "@/components/sign-in-section";
+import { QueryError } from "@/components/query-error";
+import { ConnectionState } from "@/components/server-status";
+import { SignInSection, Value } from "@/components/sign-in-section";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -91,7 +93,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="sm:max-w-md max-h-[90vh] overflow-y-auto">
+      <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Server className="h-5 w-5" />
@@ -165,30 +167,12 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
           <div className="space-y-2">
             <Label>Connection Status</Label>
             <div className="flex items-center justify-between p-3 rounded-md border bg-muted/50">
-              <div className="flex items-center gap-2">
-                {isLoading ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin text-warning" />
-                    <span className="text-sm">Connecting...</span>
-                  </>
-                ) : isConnected ? (
-                  <>
-                    <CheckCircle className="h-4 w-4 text-success" />
-                    <span className="text-sm text-success">Connected</span>
-                    {latency && (
-                      <span className="text-xs text-muted-foreground">
-                        ({latency}ms)
-                      </span>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    <XCircle className="h-4 w-4 text-destructive" />
-                    <span className="text-sm text-destructive">
-                      Disconnected
-                    </span>
-                  </>
-                )}
+              <div className="flex items-center gap-2 text-sm">
+                <ConnectionState
+                  isLoading={isLoading}
+                  isConnected={isConnected}
+                  latency={latency}
+                />
               </div>
               <Button
                 variant="outline"
@@ -200,18 +184,15 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
               </Button>
             </div>
 
-            {!isConnected && !isLoading && error && (
-              <p className="text-xs text-destructive">
-                {error instanceof Error
-                  ? error.message
-                  : "Failed to connect to FHIR server"}
-              </p>
+            {!isConnected && !isLoading && (
+              <QueryError
+                error={error}
+                fallback="Failed to connect to FHIR server"
+                className="text-xs"
+              />
             )}
 
-            <div className="text-xs text-muted-foreground">
-              <span className="font-medium">URL:</span>{" "}
-              <code className="break-all">{serverUrl}</code>
-            </div>
+            <Value label="URL" value={serverUrl} />
           </div>
         </div>
       </DialogContent>

@@ -256,6 +256,8 @@ export function priorAuthStatus(eob: ExplanationOfBenefit): PriorAuthStatus {
   };
 }
 
+export const NOT_PROVIDED = "Not provided";
+
 export function formatPeriod(period?: { start?: string; end?: string }) {
   if (period?.start && period.end) {
     return `${formatClinicalDate(period.start)} to ${formatClinicalDate(period.end)}`;

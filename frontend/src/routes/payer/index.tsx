@@ -1,9 +1,12 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import type { Group, Organization } from "fhir/r4";
-import { Braces } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
+import { Count } from "@/components/count";
+import { EditJsonButton } from "@/components/edit-json-button";
 import { JsonEditorDialog } from "@/components/json-editor-dialog";
+import { LoadingLine } from "@/components/loading-line";
+import { NameAndReference } from "@/components/name-and-reference";
 import { ListTable } from "@/components/payer/list-table";
 import {
   PatientPickerTable,
@@ -13,7 +16,6 @@ import {
 import { ProviderTable } from "@/components/payer/provider-table";
 import { QueryError } from "@/components/query-error";
 import { useSignInStatus } from "@/components/sign-in-section";
-import { TablePagination } from "@/components/table-pagination";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import {
@@ -59,12 +61,7 @@ const payerReference = (payer: Organization) => `Organization/${payer.id}`;
 
 function PayerName({ payer }: { payer: Organization }) {
   return (
-    <>
-      {payer.name}{" "}
-      <span className="font-mono text-xs break-all text-muted-foreground">
-        {payerReference(payer)}
-      </span>
-    </>
+    <NameAndReference name={payer.name} reference={payerReference(payer)} />
   );
 }
 
@@ -81,7 +78,7 @@ function PayerContent() {
   const [chosen, setChosen] = useState(ALL_PAYERS);
 
   if (payers.isLoading) {
-    return <p className="p-6 text-xs text-muted-foreground">Loading...</p>;
+    return <LoadingLine className="p-6" />;
   }
 
   const sent = statusQuery.data?.signedIn ? statusQuery.data.hl7B2b : undefined;
@@ -173,8 +170,8 @@ function Lists({ payer }: { payer: string }) {
     }),
     [payer],
   );
-  const { records, total, isLoading, isError, error, pagination } =
-    usePagedSearch<Group>("Group", params, SEARCH_OPTIONS);
+  const search = usePagedSearch<Group>("Group", params, SEARCH_OPTIONS);
+  const { total, isLoading } = search;
   const busy = useListBusy();
   const create = useCreateList();
   const [patient, setPatient] = useState<string>();
@@ -220,13 +217,9 @@ function Lists({ payer }: { payer: string }) {
     <>
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-base font-semibold">
+          <h2>
             Lists
-            {!isLoading && total !== undefined && (
-              <span className="ml-2 text-sm font-normal text-muted-foreground">
-                (<span className="tabular">{total}</span> found)
-              </span>
-            )}
+            {!isLoading && total !== undefined && <Count value={total} />}
           </h2>
           <div className="flex items-center gap-3">
             {!payer && (
@@ -240,19 +233,9 @@ function Lists({ payer }: { payer: string }) {
           </div>
         </div>
         <QueryError error={create.error} fallback="Failed to create the list" />
-        {isError ? (
-          <QueryError error={error} fallback="Failed to search the lists" />
-        ) : (
-          <div>
-            <ListTable
-              lists={records}
-              selected={selected}
-              loading={isLoading}
-              showPayer={!payer}
-            />
-            <TablePagination {...pagination} />
-          </div>
-        )}
+        <div>
+          <ListTable search={search} selected={selected} showPayer={!payer} />
+        </div>
       </section>
 
       {existing && existing.id === selected && (
@@ -270,9 +253,7 @@ function Lists({ payer }: { payer: string }) {
           onClose={close}
         >
           <QueryError error={find.error} fallback="Failed to read the lists" />
-          {find.isPending && (
-            <p className="text-xs text-muted-foreground">Loading...</p>
-          )}
+          {find.isPending && <LoadingLine />}
           <PatientPickerTable onPick={pickPatient} disabled={find.isPending} />
         </PickerDialog>
       )}
@@ -307,7 +288,7 @@ function ListDetail({ id }: { id: string }) {
     return error ? (
       <QueryError error={error} fallback="Failed to read the list" />
     ) : (
-      <p className="text-xs text-muted-foreground">Loading...</p>
+      <LoadingLine />
     );
   }
   const member = listMember(group) ?? `Group/${group.id}`;
@@ -317,7 +298,7 @@ function ListDetail({ id }: { id: string }) {
   return (
     <section className="space-y-3 border-t pt-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 className="text-sm font-semibold break-all">
+        <h3 className="break-all">
           Providers of {member}
           {payer && ` for ${payer}`}
         </h3>
@@ -325,15 +306,11 @@ function ListDetail({ id }: { id: string }) {
           <Button size="sm" disabled={busy} onClick={() => setAdding(true)}>
             Add provider
           </Button>
-          <Button
-            variant="outline"
+          <EditJsonButton
             size="sm"
             disabled={busy}
             onClick={() => setEditing(group)}
-          >
-            <Braces aria-hidden className="size-3" />
-            Edit JSON
-          </Button>
+          />
         </div>
       </div>
       <QueryError error={save.error} fallback="Failed to save the list" />

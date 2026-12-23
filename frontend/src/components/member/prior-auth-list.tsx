@@ -1,8 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import type { ExplanationOfBenefit } from "fhir/r4";
-import { ClinicalTable } from "@/components/clinical-table";
+import { PagedTable } from "@/components/paged-table";
 import { QueryError } from "@/components/query-error";
-import { TablePagination } from "@/components/table-pagination";
 import { usePagedSearch } from "@/hooks/use-paged-search";
 import { formatClinicalDate } from "@/lib/clinical-formatters";
 import {
@@ -10,6 +9,7 @@ import {
   codedText,
   decisionDate,
   formatPeriod,
+  NOT_PROVIDED,
   priorAuthStatus,
   validityPeriod,
   withCode,
@@ -17,14 +17,12 @@ import {
 import { ResourceRef } from "./fhir-details";
 import { ReferenceName } from "./record-source";
 
-const NOT_PROVIDED = "Not provided";
-
 export function PriorAuthList({ memberId }: { memberId: string }) {
-  const { records, isLoading, isError, error, pagination } =
-    usePagedSearch<ExplanationOfBenefit>("ExplanationOfBenefit", {
-      patient: memberId,
-      use: "preauthorization",
-    });
+  const search = usePagedSearch<ExplanationOfBenefit>("ExplanationOfBenefit", {
+    patient: memberId,
+    use: "preauthorization",
+  });
+  const { isError, error } = search;
 
   if (isError) {
     return (
@@ -38,15 +36,13 @@ export function PriorAuthList({ memberId }: { memberId: string }) {
 
   return (
     <div className="p-6 space-y-4">
-      <h2 className="text-base font-semibold">Prior authorizations</h2>
+      <h2>Prior authorizations</h2>
       <p className="text-sm text-muted-foreground">
         Each ExplanationOfBenefit of the patient with the <code>use</code> set
         to <code>preauthorization</code>.
       </p>
-      <ClinicalTable
-        loading={isLoading}
-        keyExtractor={(eob, index) => eob.id ?? index}
-        data={records}
+      <PagedTable
+        search={search}
         emptyMessage="No prior authorizations found."
         columns={[
           {
@@ -94,7 +90,6 @@ export function PriorAuthList({ memberId }: { memberId: string }) {
           { header: "Authorization number", accessor: authorizationNumber },
         ]}
       />
-      <TablePagination {...pagination} />
     </div>
   );
 }

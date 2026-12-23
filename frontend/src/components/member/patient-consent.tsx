@@ -59,14 +59,12 @@ export function PatientConsent({
 
   return (
     <div className="p-6 space-y-4">
-      <h2 className="text-base font-semibold">Consent</h2>
+      <h2>Consent</h2>
       <section
         aria-labelledby={providerHeadingId}
         className="space-y-4 border-t-2 pt-6"
       >
-        <h3 id={providerHeadingId} className="text-sm font-semibold">
-          Provider access (opt-out)
-        </h3>
+        <h3 id={providerHeadingId}>Provider access (opt-out)</h3>
         <p className="text-sm">
           Sharing of data with in-network providers who treat the patient is on
           unless the patient opts out.
@@ -82,7 +80,7 @@ export function PatientConsent({
                 {since && ` (choice of ${formatClinicalDate(since)})`}
               </p>
             ) : (
-              <p className="text-sm text-destructive">
+              <p className="text-sm text-destructive-text">
                 No health plan found for this member
               </p>
             )}

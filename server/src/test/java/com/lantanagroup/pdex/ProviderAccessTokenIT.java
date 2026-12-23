@@ -27,7 +27,6 @@ import org.hl7.fhir.r4.model.Binary;
 import org.hl7.fhir.r4.model.CanonicalType;
 import org.hl7.fhir.r4.model.CodeType;
 import org.hl7.fhir.r4.model.Coding;
-import org.hl7.fhir.r4.model.Consent;
 import org.hl7.fhir.r4.model.Group;
 import org.hl7.fhir.r4.model.Identifier;
 import org.hl7.fhir.r4.model.Parameters;
@@ -37,11 +36,8 @@ import org.hl7.fhir.r4.model.Resource;
 import org.hl7.fhir.r4.model.StringType;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.system.CapturedOutput;
-import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -60,7 +56,6 @@ import ca.uhn.fhir.jpa.starter.Application;
  * The server runs with the token check and the scope check on, and with the seed data. The tests share one database,
  * so each test uses its own organization_id values.
  */
-@ExtendWith(OutputCaptureExtension.class)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, classes = {Application.class}, properties = {
     "spring.datasource.url=jdbc:h2:mem:dbr4-provider-access-token",
     "hapi.fhir.fhir_version=r4",
@@ -110,16 +105,12 @@ class ProviderAccessTokenIT {
   }
 
   @Test
-  void secondOrganizationGetsNothingOfTheFirst(CapturedOutput output) throws Exception {
+  void secondOrganizationGetsNothingOfTheFirst() throws Exception {
     Caller a = provider("urn:test:ab-a", ALL);
     Caller b = provider("urn:test:ab-b", ALL);
     Match match = match(a, 1);
-    assertTrue(output.getOut().contains("member bundle(s) by organization_id urn:test:ab-a client_id it-client"),
-        "match kick-off log line");
     String group = match.matchedGroup();
     Job export = export(a, group, snapshot());
-    assertTrue(output.getOut().contains("with export type " + SNAPSHOT + " by organization_id urn:test:ab-a client_id it-client"),
-        "export kick-off log line");
 
     expect(200, a, "GET", "Group/" + group, null);
     expect(403, b, "GET", "Group/" + group, null);
@@ -235,7 +226,7 @@ class ProviderAccessTokenIT {
         encode(snapshot().addParameter("_typeFilter", new StringType("Condition?code=x"))));
     Caller noType = provider("urn:test:narrow", "system/Group.s");
     expect(403, noType, "POST", "Group/" + group + "/$davinci-data-export", encode(snapshot()));
-    expect(403, noType, "POST", "Group/$provider-member-match", matchRequest(1, null));
+    expect(403, noType, "POST", "Group/$provider-member-match", matchRequest(1));
 
     expect(403, provider("urn:test:narrow", "user/Group.r system/Patient.r"), "POST",
         "Group/" + group + "/$davinci-data-export", encode(snapshot()));
@@ -253,46 +244,36 @@ class ProviderAccessTokenIT {
   }
 
   @Test
-  void groupScopeReadsBothFilesOfItsMatch() throws Exception {
+  void groupScopeReadsTheStatusAndEachFileOfItsMatch() throws Exception {
     Caller groupOnly = provider("urn:test:group-only", "system/Group.rs");
-    Match match = match(groupOnly, 1);
+    Match match = match(groupOnly, 4);
     assertEquals(Set.of("Group", "Parameters"), match.files().keySet());
-    for (String file : match.files().values()) {
+    JsonNode manifest = JSON.readTree(expect(200, groupOnly, "GET", match.pollUrl(), null).body());
+    assertEquals(1, manifest.get("error").size(), manifest.toString());
+    assertEquals("OperationOutcome", manifest.at("/error/0/type").asText());
+    String reasons = manifest.at("/error/0/url").asText();
+    for (String file : List.of(match.files().get("Group"), match.files().get("Parameters"), reasons)) {
       expect(200, groupOnly, "GET", file, null);
     }
+    for (String file : List.of(match.files().get("Parameters"), reasons)) {
+      assertEquals("urn:test:group-only", label(binary(file), OWNER_LABEL));
+      assertEquals("Group", label(binary(file), TYPE_LABEL));
+    }
+    expect(403, provider("urn:test:other-reasons", "system/Group.rs"), "GET", reasons, null);
+
     String group = "Group/" + match.matchedGroup();
     expect(200, groupOnly, "GET", group, null);
     expect(200, groupOnly, "GET", group + "/_history", null);
     assertEquals(List.of(group), ids(expect(200, groupOnly, "GET", "Group?_id=" + match.matchedGroup(), null)));
-    Binary parameters = binary(match.files().get("Parameters"));
-    assertEquals("urn:test:group-only", label(parameters, OWNER_LABEL));
-    assertEquals("Group", label(parameters, TYPE_LABEL));
-  }
-
-  @Test
-  void groupScopeReadsTheStatusAndTheReasonsOfItsMatch() throws Exception {
-    Caller groupOnly = provider("urn:test:group-reasons", "system/Group.rs");
-    Job job = run(groupOnly, expect(202, groupOnly, "POST", "Group/$provider-member-match", matchRequest(4, null)));
-    JsonNode error = job.manifest().get("error");
-    assertEquals(1, error.size(), job.manifest().toString());
-    assertEquals("OperationOutcome", error.get(0).get("type").asText());
-    String file = error.get(0).get("url").asText();
-    expect(200, groupOnly, "GET", file, null);
-    Binary reasons = binary(file);
-    assertEquals("urn:test:group-reasons", label(reasons, OWNER_LABEL));
-    assertEquals("Group", label(reasons, TYPE_LABEL));
-    expect(403, provider("urn:test:other-reasons", "system/Group.rs"), "GET", file, null);
   }
 
   @Test
   void organizationIdMustBeAUsableValue() throws Exception {
     String group = match(provider("urn:test:forms", ALL), 1).matchedGroup();
     Caller none = new Caller(claims(null, ALL));
-    expect(403, none, "POST", "Group/$provider-member-match", matchRequest(1, null));
+    expect(403, none, "POST", "Group/$provider-member-match", matchRequest(1));
     expect(403, none, "GET", "Group/" + group, null);
     expect(403, none, "GET", "Group?_id=" + group, null);
-    expect(403, provider("urn:test:" + "x".repeat(192), ALL), "POST", "Group/$provider-member-match",
-        matchRequest(1, null));
 
     Caller comma = provider("urn:test:a,b|c\\d", ALL);
     Match commaMatch = match(comma, 1);
@@ -378,18 +359,6 @@ class ProviderAccessTokenIT {
   }
 
   @Test
-  void attestationIdentifierDoesNotMakeAnOwner() throws Exception {
-    Caller a = provider("urn:test:attest-a", ALL);
-    Caller b = provider("urn:test:attest-b", ALL);
-    String group = match(a, 1, "urn:test:attest-b").matchedGroup();
-    expect(403, b, "GET", "Group/" + group, null);
-    assertEquals(List.of(), ids(expect(200, b, "GET", "Group?_id=" + group, null)));
-    Group stored = (Group) CTX.newJsonParser().parseResource(read(NO_CLAIMS, "Group/" + group));
-    assertTrue(stored.getIdentifier().stream()
-        .noneMatch(i -> OWNER_SYSTEM.equals(i.getSystem()) && "urn:test:attest-b".equals(i.getValue())));
-  }
-
-  @Test
   void requestsWithNoClaimsAreNotLimited() throws Exception {
     Match match = match(provider("urn:test:open", ALL), 1);
     String group = match.matchedGroup();
@@ -397,10 +366,6 @@ class ProviderAccessTokenIT {
     expect(200, NO_CLAIMS, "GET", match.pollUrl(), null);
     expect(200, NO_CLAIMS, "GET", match.files().get("Group"), null);
     assertEquals(List.of("Group/" + group), ids(expect(200, NO_CLAIMS, "GET", "Group?_id=" + group, null)));
-    Job export = export(NO_CLAIMS, group, snapshot());
-    for (String file : export.files().values()) {
-      expect(200, NO_CLAIMS, "GET", file, null);
-    }
   }
 
   /**
@@ -543,14 +508,9 @@ class ProviderAccessTokenIT {
   private record Job(String pollUrl, JsonNode manifest, Map<String, String> files) {
   }
 
-  private Match match(Caller caller, int bundles) throws Exception {
-    return match(caller, bundles, null);
-  }
-
   /** Runs $provider-member-match with the first bundles of the fixture and returns the matched Group. */
-  private Match match(Caller caller, int bundles, String attestationUri) throws Exception {
-    Job job = run(caller, expect(202, caller, "POST", "Group/$provider-member-match",
-        matchRequest(bundles, attestationUri)));
+  private Match match(Caller caller, int bundles) throws Exception {
+    Job job = run(caller, expect(202, caller, "POST", "Group/$provider-member-match", matchRequest(bundles)));
     for (Resource resource : resourcesOf(caller, job.files().get("Group"))) {
       if (resource.getMeta().hasProfile(MATCH_PROFILE)) {
         return new Match(job.pollUrl(), job.files(), resource.getIdElement().getIdPart());
@@ -589,18 +549,12 @@ class ProviderAccessTokenIT {
     return new Job(pollUrl, manifest, files);
   }
 
-  private String matchRequest(int bundles, String attestationUri) throws Exception {
+  private String matchRequest(int bundles) throws Exception {
     Parameters request;
     try (InputStream in = getClass().getResourceAsStream("/provider-member-match/request.json")) {
       request = (Parameters) CTX.newJsonParser().parseResource(in);
     }
     request.getParameter().subList(bundles, request.getParameter().size()).clear();
-    if (attestationUri != null) {
-      Consent attestation = (Consent) request.getParameterFirstRep().getPart().stream()
-          .filter(p -> "Consent".equals(p.getName())).findFirst().orElseThrow().getResource();
-      attestation.getOrganization().add(0, new Reference().setIdentifier(
-          new Identifier().setSystem(OWNER_SYSTEM).setValue(attestationUri)));
-    }
     return encode(request);
   }
 

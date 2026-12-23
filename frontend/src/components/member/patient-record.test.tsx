@@ -317,7 +317,7 @@ describe("PatientRecord", () => {
     expect(urlsOf("Encounter")).toHaveLength(2);
   });
 
-  it("shows no toast for the 403 on the revinclude, and one for a 403 without it", async () => {
+  it("shows no toast for a 403, with or without the revinclude", async () => {
     toastError.mockReset();
     serve({ Encounter: visits }, (type) => type === "Encounter");
     renderRecord(createAppQueryClient());
@@ -334,8 +334,8 @@ describe("PatientRecord", () => {
     );
     renderRecord(createAppQueryClient());
     fireEvent.mouseDown(screen.getAllByRole("tab", { name: "Conditions" })[1]);
-    await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
-    expect(toastError.mock.calls[0][0]).toMatch(/failed \(403\)$/);
+    expect(await screen.findByText(/FHIR request failed: 403/)).toBeVisible();
+    expect(toastError).not.toHaveBeenCalled();
   });
 
   it("counts only the visits in the shown number, not the Provenance", async () => {

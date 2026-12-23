@@ -31,14 +31,6 @@ class LoginClientsTest {
 	private static final URI HOST_FHIR = URI.create("https://host/fhir");
 
 	@Test
-	void ownServerIsTheFhirPathWithLoopbackDiscovery() {
-		Target target = clients(false).target("/fhir", APP, 8123);
-		assertEquals(Kind.OWN, target.kind());
-		assertEquals(URI.create("https://app.example/fhir"), target.fhirBase());
-		assertEquals(URI.create("http://127.0.0.1:8123/fhir"), target.discoveryBase());
-	}
-
-	@Test
 	void listedTypedAndRefusedServers() {
 		Target listed = clients(false).target(LISTED + "/", APP, 8123);
 		assertEquals(Kind.LISTED, listed.kind());

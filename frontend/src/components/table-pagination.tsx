@@ -52,7 +52,7 @@ export function TablePagination({
             value={pageSize.toString()}
             onValueChange={(v) => onPageSizeChange(Number(v))}
           >
-            <SelectTrigger id={pageSizeId} className="w-20 h-8">
+            <SelectTrigger id={pageSizeId} size="sm" className="w-20">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

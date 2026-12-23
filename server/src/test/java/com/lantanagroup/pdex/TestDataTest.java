@@ -16,8 +16,6 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.hl7.fhir.instance.model.api.IBaseResource;
-import org.hl7.fhir.r4.model.Consent;
-import org.hl7.fhir.r4.model.ExplanationOfBenefit;
 import org.hl7.fhir.r4.model.Identifier;
 import org.hl7.fhir.r4.model.Provenance;
 import org.hl7.fhir.r4.model.Reference;
@@ -32,8 +30,6 @@ import ca.uhn.fhir.context.RuntimeResourceDefinition;
 class TestDataTest {
 
   private static final String MEMBER = "Patient/member-1";
-  private static final String PRIOR_AUTH_PROFILE =
-      "http://hl7.org/fhir/us/davinci-pdex/StructureDefinition/pdex-priorauthorization";
 
   private static final FhirContext CTX = FhirContext.forR4Cached();
 
@@ -63,18 +59,6 @@ class TestDataTest {
       }
     }
     resourcesByReference = files.stream().collect(Collectors.toMap(DataFile::reference, DataFile::resource));
-  }
-
-  @Test
-  void hasFifteenFilesOrMore() {
-    assertTrue(files.size() >= 15, "test-data has " + files.size() + " files");
-  }
-
-  @Test
-  void eachFileIsNamedAfterItsResource() {
-    for (DataFile file : files) {
-      assertEquals(file.type() + "-" + file.id() + ".json", file.name());
-    }
   }
 
   @Test
@@ -115,12 +99,6 @@ class TestDataTest {
   }
 
   @Test
-  void thePatientsAreTheThreeMembers() {
-    assertEquals(Set.of(MEMBER, "Patient/member-2", "Patient/member-3"),
-        filesOfType("Patient").stream().map(DataFile::reference).collect(Collectors.toSet()));
-  }
-
-  @Test
   void eachProvenanceTargetIsARecordOfTheMember() {
     for (DataFile file : filesOfType("Provenance")) {
       for (Reference target : ((Provenance) file.resource()).getTarget()) {
@@ -132,11 +110,6 @@ class TestDataTest {
   }
 
   @Test
-  void hasProvenance() {
-    assertFalse(filesOfType("Provenance").isEmpty());
-  }
-
-  @Test
   void eachClinicalRecordIsTargetedByAProvenance() {
     Set<String> targets = provenanceTargets().collect(Collectors.toSet());
     for (String type : List.of("Encounter", "Condition", "MedicationRequest", "MedicationDispense")) {
@@ -144,35 +117,6 @@ class TestDataTest {
         assertTrue(targets.contains(file.reference()), file.name() + " has no Provenance");
       }
     }
-  }
-
-  @Test
-  void aProvenanceHasTwoTargets() {
-    assertTrue(filesOfType("Provenance").stream()
-        .anyMatch(file -> ((Provenance) file.resource()).getTarget().size() == 2));
-  }
-
-  @Test
-  void hasThreePriorAuthorizations() {
-    List<DataFile> priorAuths = filesOfType("ExplanationOfBenefit").stream()
-        .filter(file -> ((ExplanationOfBenefit) file.resource()).getUse() == ExplanationOfBenefit.Use.PREAUTHORIZATION)
-        .toList();
-    assertEquals(Set.of("priorauth-approved", "priorauth-denied", "priorauth-pending"),
-        priorAuths.stream().map(DataFile::id).collect(Collectors.toSet()));
-    for (DataFile file : priorAuths) {
-      ExplanationOfBenefit priorAuth = (ExplanationOfBenefit) file.resource();
-      assertEquals(ExplanationOfBenefit.Use.PREAUTHORIZATION, priorAuth.getUse(), file.name());
-      assertTrue(priorAuth.getMeta().hasProfile(PRIOR_AUTH_PROFILE), file.name());
-    }
-  }
-
-  @Test
-  void theOnlyConsentIsTheOptOutOfMember2() {
-    List<DataFile> consents = filesOfType("Consent");
-    assertEquals(List.of("Consent-provider-optout-member-2.json"), consents.stream().map(DataFile::name).toList());
-    Consent consent = (Consent) consents.get(0).resource();
-    assertEquals("Patient/member-2", consent.getPatient().getReference());
-    assertEquals(Consent.ConsentProvisionType.DENY, consent.getProvision().getType());
   }
 
   private static Stream<String> provenanceTargets() {

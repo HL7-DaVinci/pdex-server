@@ -152,11 +152,8 @@ class UdapClientTest {
 		assertThrows(RefusedException.class, () -> b2b.offer(target, read));
 		assertEquals("https://app.test/fhir", b2b.clientUri());
 
-		// The B2B client needs its own URI name, so a certificate with one URI name gives no B2B offer and says how to
-		// get a certificate with two names.
-		RefusedException oneName = assertThrows(RefusedException.class, () -> udap.b2bOffer(target, read));
-		assertTrue(oneName.getMessage().endsWith("Delete a fetched certificate so that the server fetches it again, or"
-				+ " give a certificate file with a second URI name."), oneName.getMessage());
+		// The B2B client needs its own URI name, so a certificate with one URI name gives no B2B offer.
+		assertThrows(RefusedException.class, () -> udap.b2bOffer(target, read));
 	}
 
 	@Test
@@ -210,10 +207,7 @@ class UdapClientTest {
 		assertTrue(e.getMessage().startsWith("The registration endpoint answered with an error: invalid_client_metadata."
 				+ " Scope \"system/x\" is?not allowed"), e.getMessage());
 		assertTrue(e.getMessage().length() < 400, e.getMessage());
-
-		when(clients.send(any(), any())).thenReturn(json(400, "{\"error\":\"" + "c".repeat(2000) + "\"}"));
-		e = assertThrows(RefusedException.class, () -> b2b.registerB2b(target, offer, "system/*.rs"));
-		assertTrue(e.getMessage().length() < 400, e.getMessage());
+		assertTrue(LoginController.errorDetail("c".repeat(2000), null).length() < 400);
 	}
 
 	@Test

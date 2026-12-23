@@ -6,10 +6,8 @@ import type {
   PractitionerRole,
 } from "fhir/r4";
 import type { ReactNode } from "react";
-import { ClinicalTable } from "@/components/clinical-table";
 import { ReferenceName } from "@/components/member/record-source";
-import { QueryError } from "@/components/query-error";
-import { TablePagination } from "@/components/table-pagination";
+import { PagedTable } from "@/components/paged-table";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -19,7 +17,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { usePagedSearch } from "@/hooks/use-paged-search";
+import { NAME_SORT, usePagedSearch } from "@/hooks/use-paged-search";
 import { npiText, useListed } from "@/hooks/use-treatment-lists";
 import { formatPatientName } from "@/lib/clinical-formatters";
 
@@ -39,7 +37,7 @@ export function PickerDialog({
 }) {
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[85vh] w-full overflow-auto sm:max-w-3xl">
+      <DialogContent className="w-full sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription className="break-all">
@@ -77,22 +75,13 @@ function PickerTable<T extends Patient | Practitioner | PractitionerRole>({
   params = ALL,
   isListed,
 }: PickerTableProps<T>) {
-  const { records, included, isLoading, isError, error, pagination } =
-    usePagedSearch<T>(type, params);
-  if (isError) {
-    return (
-      <QueryError
-        error={error}
-        fallback={`Failed to search ${type} resources`}
-      />
-    );
-  }
+  const search = usePagedSearch<T>(type, params);
+  const { included } = search;
   return (
     <div>
-      <ClinicalTable
-        loading={isLoading}
-        data={records}
-        keyExtractor={(row, index) => row.id ?? index}
+      <PagedTable
+        search={search}
+        errorFallback={`Failed to search ${type} resources`}
         emptyMessage={`No ${type} resources found.`}
         columns={[
           ...columns,
@@ -128,7 +117,6 @@ function PickerTable<T extends Patient | Practitioner | PractitionerRole>({
           },
         ]}
       />
-      <TablePagination {...pagination} />
     </div>
   );
 }
@@ -143,6 +131,7 @@ export function PatientPickerTable({
   return (
     <PickerTable<Patient>
       type="Patient"
+      params={NAME_SORT}
       columns={[
         {
           header: "Name",
@@ -201,6 +190,7 @@ function PractitionerTable({ action, onPick, listed }: ProviderTableProps) {
   return (
     <PickerTable<Practitioner>
       type="Practitioner"
+      params={NAME_SORT}
       columns={[
         {
           header: "Name",

@@ -1,51 +1,24 @@
-import type { CodeableConcept, Dosage, HumanName, Identifier } from "fhir/r4";
+import type { CodeableConcept, HumanName } from "fhir/r4";
 
 /**
- * Format a FHIR HumanName array into a display string.
- * Prefers "official" use, falls back to first available name.
+ * The official name, else the usual one, else the first. Without `text`, the
+ * given names come before the family name.
  */
-export function formatPatientName(names?: HumanName[]): string {
-  if (!names?.length) return "Unknown";
-
+export function nameText(names?: HumanName[]): string | undefined {
   const name =
-    names.find((n) => n.use === "official") ??
-    names.find((n) => n.use === "usual") ??
-    names[0];
-
-  if (name.text) return name.text;
-
-  const parts: string[] = [];
-  if (name.family) parts.push(name.family);
-  if (name.given?.length) {
-    parts.push(name.given.join(" "));
-  }
-
-  if (parts.length === 0) return "Unknown";
-
-  // "Family, Given" format if we have both
-  if (name.family && name.given?.length) {
-    return `${name.family}, ${name.given.join(" ")}`;
-  }
-
-  return parts.join(" ");
+    names?.find((n) => n.use === "official") ??
+    names?.find((n) => n.use === "usual") ??
+    names?.[0];
+  if (!name) return undefined;
+  return (
+    name.text ||
+    [...(name.given ?? []), name.family].filter(Boolean).join(" ") ||
+    undefined
+  );
 }
 
-/**
- * Calculate age from a birth date string (YYYY-MM-DD).
- */
-export function calculateAge(birthDate?: string): string {
-  if (!birthDate) return "";
-
-  const birth = new Date(birthDate);
-  const today = new Date();
-  let age = today.getFullYear() - birth.getFullYear();
-  const monthDiff = today.getMonth() - birth.getMonth();
-
-  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birth.getDate())) {
-    age--;
-  }
-
-  return `${age}y`;
+export function formatPatientName(names?: HumanName[]): string {
+  return nameText(names) ?? "Unknown";
 }
 
 /**
@@ -107,55 +80,4 @@ export function formatCodeableConcept(concept?: CodeableConcept): string {
     return concept.coding[0].display ?? concept.coding[0].code ?? "";
   }
   return "";
-}
-
-/**
- * Format dosage instructions for display.
- */
-export function formatDosage(dosage?: Dosage[]): string {
-  if (!dosage?.length) return "";
-
-  const first = dosage[0];
-  if (first.text) return first.text;
-
-  const parts: string[] = [];
-
-  if (first.doseAndRate?.length) {
-    const dose = first.doseAndRate[0];
-    if (dose.doseQuantity) {
-      parts.push(
-        `${dose.doseQuantity.value ?? ""} ${dose.doseQuantity.unit ?? ""}`.trim(),
-      );
-    }
-  }
-
-  if (first.timing?.code?.text) {
-    parts.push(first.timing.code.text);
-  } else if (first.timing?.repeat?.frequency && first.timing?.repeat?.period) {
-    parts.push(
-      `${first.timing.repeat.frequency}x per ${first.timing.repeat.period} ${first.timing.repeat.periodUnit ?? ""}`.trim(),
-    );
-  }
-
-  if (first.route?.text) {
-    parts.push(first.route.text);
-  }
-
-  return parts.join(", ") || "";
-}
-
-/**
- * Get the primary identifier (MRN) from identifiers.
- * Looks for type "MR" (Medical Record Number) first, then falls back to first identifier.
- */
-export function getPrimaryIdentifier(
-  identifiers?: Identifier[],
-): string | undefined {
-  if (!identifiers?.length) return undefined;
-
-  const mrn = identifiers.find((id) =>
-    id.type?.coding?.some((c) => c.code === "MR"),
-  );
-
-  return mrn?.value ?? identifiers[0]?.value;
 }

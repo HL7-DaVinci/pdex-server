@@ -43,14 +43,9 @@ class PublicAddressesTest {
 		assertFalse(PublicAddresses.isPublic(Inet6Address.getByAddress(null, mapped, -1)));
 	}
 
-	@Test
-	void resolveRefusesLocalhost() {
-		assertThrows(PublicAddresses.BlockedAddressException.class, () -> PublicAddresses.resolve("localhost"));
-	}
-
 	@ParameterizedTest
-	@ValueSource(strings = {"[::1]", "::1", "[::ffff:10.0.0.1]", "2130706433", ""})
-	void resolveRefusesInternalLiterals(String host) {
+	@ValueSource(strings = {"localhost", "[::1]", "::1", "[::ffff:10.0.0.1]", "2130706433", ""})
+	void resolveRefusesInternalHosts(String host) {
 		assertThrows(PublicAddresses.BlockedAddressException.class, () -> PublicAddresses.resolve(host));
 	}
 

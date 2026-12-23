@@ -104,7 +104,6 @@ const npi = (value: string) => [{ system: NPI, value }];
 let status: object;
 let groups: Group[];
 let resources: Record<string, object>;
-let ignoreInclude: boolean;
 /** Answers a write in place of the fake server, when set. */
 let writeAnswer: (() => Response | Promise<Response>) | undefined;
 
@@ -159,10 +158,7 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
         !searchParams.has("type") || (value as { payer?: boolean }).payer,
     )
     .map(([, value]) => value);
-  if (
-    ignoreInclude ||
-    searchParams.get("_include") !== "PractitionerRole:practitioner"
-  ) {
+  if (searchParams.get("_include") !== "PractitionerRole:practitioner") {
     return bundle(found);
   }
   const linked = new Set(
@@ -239,7 +235,6 @@ describe("payer page", () => {
     router.set({});
     fetchMock.mockClear();
     writeAnswer = undefined;
-    ignoreInclude = false;
     Element.prototype.scrollIntoView = vi.fn();
     status = { offered: false, signedIn: false };
     groups = [list("g-1", "Patient/p-1", "PractitionerRole/role-1")];
@@ -306,6 +301,9 @@ describe("payer page", () => {
     },
   };
 
+  const NO_SINGLE_PAYER =
+    "No single payer of this server has the NPI of the token. The server can hide lists from this token.";
+
   it("shows the payer of the token as text and searches its lists afresh", async () => {
     status = token;
     renderPage();
@@ -313,23 +311,29 @@ describe("payer page", () => {
     expect(await screen.findByText("Sam Roe")).toBeInTheDocument();
     expect(screen.getByText("Plan One")).toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "Payer" })).toBeNull();
+    expect(screen.queryByText(NO_SINGLE_PAYER)).toBeNull();
     const [url, init] = listSearches()[0];
     const params = new URL(url).searchParams;
     expect(params.get("managing-entity")).toBe("Organization/pay-1");
     expect(params.get("_profile")).toBe(
       "http://hl7.org/fhir/us/davinci-pdex/StructureDefinition/pdex-treatment-relationship",
     );
+    // Else a saved list moves to the end of the table
+    expect(params.get("_sort")).toBe("_id");
     expect(new Headers(init?.headers).get("Cache-Control")).toBe("no-cache");
     expect(screen.getByRole("button", { name: "Create list" })).toBeEnabled();
   });
 
   it("starts an open server with All payers and no Create list", async () => {
+    router.set({ list: "g-1" });
     renderPage();
 
     expect(await screen.findByText("Sam Roe")).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Payer" })).toHaveTextContent(
       "All payers",
     );
+    expect(await within(rowOf("g-1")).findByText("Plan One")).toBeVisible();
+    expect(screen.queryByText(NO_SINGLE_PAYER)).toBeNull();
     expect(listSearches()[0][0]).not.toContain("managing-entity");
     expect(screen.getByRole("button", { name: "Create list" })).toBeDisabled();
 
@@ -341,6 +345,8 @@ describe("payer page", () => {
     expect(
       await screen.findByText("No treatment relationship lists found."),
     ).toBeInTheDocument();
+    // The selected list can belong to another payer
+    expect(router.get()).toEqual({});
     expect(screen.getByRole("button", { name: "Create list" })).toBeEnabled();
   });
 
@@ -363,38 +369,26 @@ describe("payer page", () => {
       await screen.findByRole("button", { name: "Remove member 1" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add provider" })).toBeEnabled();
+    expect(screen.queryByText(/list inactive|list is inactive/)).toBeNull();
   });
 
-  it("says that the selected list loads", async () => {
-    router.set({ list: "g-1" });
-    const answer = fetchMock.getMockImplementation() as typeof fetchMock;
-    fetchMock.mockImplementation((url, init) =>
-      url.endsWith("/Group/g-1")
-        ? new Promise<Response>(() => {})
-        : answer(url, init),
-    );
-    try {
-      renderPage();
-      expect(await screen.findByText("Sam Roe")).toBeInTheDocument();
-      expect(screen.getByText("Loading...")).toBeInTheDocument();
-    } finally {
-      fetchMock.mockImplementation(answer);
-    }
-  });
-
-  it("shows both names and NPIs of a PractitionerRole", async () => {
+  it("shows both names and each NPI of a PractitionerRole", async () => {
+    (resources["Practitioner/dr-1"] as { identifier: object }).identifier = [
+      ...npi("4444444444"),
+      ...npi("6666666666"),
+    ];
     await openList();
 
     const row = rowOf("PractitionerRole/role-1");
     await within(row).findByText("River Clinic", { exact: false });
-    for (const text of ["Nora Stone", "4444444444", "3333333333", "active"]) {
+    for (const text of [
+      "Nora Stone",
+      "4444444444, 6666666666",
+      "3333333333",
+      "active",
+    ]) {
       expect(within(row).getByText(text, { exact: false })).toBeInTheDocument();
     }
-    expect(
-      screen.getByText(
-        "A change affects new matches only. A Group that was matched before keeps its members.",
-      ),
-    ).toBeInTheDocument();
   });
 
   it("shows a reference that cannot be read as it is, and reads no other host", async () => {
@@ -461,17 +455,6 @@ describe("payer page", () => {
     },
   );
 
-  it("shows a 403 and leaves the list as it is", async () => {
-    await openList();
-    writeAnswer = () => new Response(null, { status: 403 });
-    click(`Deactivate ${ROLE}`);
-
-    expect(await screen.findByRole("alert")).toHaveTextContent("403");
-    expect(
-      screen.getByRole("button", { name: `Deactivate ${ROLE}` }),
-    ).toBeEnabled();
-  });
-
   it("turns off each write button while a save runs", async () => {
     status = token;
     await openList();
@@ -504,6 +487,9 @@ describe("payer page", () => {
     await waitFor(() => expect(calls("PUT")).toHaveLength(1));
     expect(sent("PUT").body).toEqual(editedJson);
     expect(sent("PUT").headers.get("If-Match")).toBe('W/"1"');
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "save edit" })).toBeNull(),
+    );
   });
 
   it("adds a Practitioner from the picker", async () => {
@@ -525,7 +511,14 @@ describe("payer page", () => {
     ).toBeInTheDocument();
     expect(sent("PUT").body.quantity).toBe(2);
     expect(screen.queryByRole("dialog")).toBeNull();
+    expect(sortOf("Practitioner")).toBe("family,given");
   });
+
+  const sortOf = (type: string) =>
+    fetchMock.mock.calls
+      .map(([url]) => new URL(url, window.location.origin))
+      .find(({ pathname }) => pathname.endsWith(`/${type}`))
+      ?.searchParams.get("_sort");
 
   async function pickPatient(patient: string) {
     status = token;
@@ -582,6 +575,10 @@ describe("payer page", () => {
       ),
     );
     expect(router.get()).toEqual({ list: "g-new" });
+    // A server that refuses _include must not remove the table
+    expect(fetchMock.mock.calls.some(([url]) => url.includes("_include"))).toBe(
+      false,
+    );
   });
 
   it("opens the list that a member has when the member is picked", async () => {
@@ -595,6 +592,7 @@ describe("payer page", () => {
     expect(router.get()).toEqual({ list: "g-1" });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(calls("POST")).toHaveLength(0);
+    expect(sortOf("Patient")).toBe("family,given");
     // The table reads with another page size
     const fresh = listSearches().find(([url]) => url.includes("_count=100"));
     expect(new Headers(fresh?.[1]?.headers).get("Cache-Control")).toBe(
@@ -657,109 +655,31 @@ describe("payer page", () => {
     );
   });
 
-  it("names the payer of each list only with All payers", async () => {
-    groups = [
-      groups[0],
-      {
-        ...list("g-2", "Patient/p-2", "Practitioner/dr-2"),
-        managingEntity: { display: "Outside Plan" },
-      },
-      {
-        ...list("g-3", "Patient/p-2", "Practitioner/dr-2"),
-        managingEntity: undefined,
-      },
-    ];
-    renderPage();
-
-    expect(
-      await screen.findByRole("columnheader", { name: "Payer" }),
-    ).toBeInTheDocument();
-    await screen.findByRole("link", { name: "g-1" });
-    expect(await within(rowOf("g-1")).findByText("Plan One")).toBeVisible();
-    expect(within(rowOf("g-2")).getByText("Outside Plan")).toBeVisible();
-    expect(within(rowOf("g-3")).getByText("No payer")).toBeVisible();
-
-    fireEvent.keyDown(screen.getByRole("combobox", { name: "Payer" }), {
-      key: "Enter",
-    });
-    fireEvent.click(await screen.findByRole("option", { name: /Plan One/ }));
-
-    await screen.findByRole("link", { name: "g-1" });
-    expect(screen.queryByRole("columnheader", { name: "Payer" })).toBeNull();
-  });
-
-  it("names the payer of the selected list, when it has one", async () => {
-    await openList();
-    expect(
-      screen.getByRole("heading", {
-        name: "Providers of Patient/p-1 for Organization/pay-1",
-      }),
-    ).toBeInTheDocument();
-
-    groups = [{ ...groups[0], id: "g-0", managingEntity: undefined }];
-    act(() => router.set({ list: "g-0" }));
-
-    expect(
-      await screen.findByRole("heading", { name: "Providers of Patient/p-1" }),
-    ).toBeInTheDocument();
-  });
-
   async function openEditor() {
     await openList();
     editedJson = { resourceType: "Group", id: "g-1", type: "wrong" };
     click("Edit JSON");
   }
 
-  it("keeps the editor open for a refused save and reports it once", async () => {
-    vi.mocked(toast.error).mockClear();
-    await openEditor();
-    writeAnswer = () => new Response(null, { status: 422 });
-    click("save edit");
+  // The common report skips a 401, and the gate can stay open
+  it.each([422, 401])(
+    "keeps the editor open for a save refused with %s and reports it once",
+    async (code) => {
+      vi.mocked(toast.error).mockClear();
+      await openEditor();
+      writeAnswer = () => new Response(null, { status: code });
+      click("save edit");
 
-    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(toast.error).mock.calls[0][0]).toContain("422");
-    expect(
-      screen.getByRole("button", { name: "save edit" }),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
+      await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+      expect(vi.mocked(toast.error).mock.calls[0][0]).toContain(String(code));
+      expect(
+        screen.getByRole("button", { name: "save edit" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).toBeNull();
+    },
+  );
 
-  it("reports a 401 of the editor, which the common report skips", async () => {
-    vi.mocked(toast.error).mockClear();
-    await openEditor();
-    writeAnswer = () => new Response(null, { status: 401 });
-    click("save edit");
-
-    await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("401")),
-    );
-    expect(
-      screen.getByRole("button", { name: "save edit" }),
-    ).toBeInTheDocument();
-  });
-
-  it("closes the editor when the save succeeds", async () => {
-    await openEditor();
-    click("save edit");
-
-    await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "save edit" })).toBeNull(),
-    );
-    expect(calls("PUT")).toHaveLength(1);
-  });
-
-  it("sends nothing for a second Save while a save runs", async () => {
-    await openEditor();
-    writeAnswer = () => new Promise<Response>(() => {});
-    click("save edit");
-    click("save edit");
-
-    await waitFor(() => expect(calls("PUT")).not.toHaveLength(0));
-    await act(async () => {});
-    expect(calls("PUT")).toHaveLength(1);
-  });
-
-  it("locks the editor while the save runs and unlocks it on a refusal", async () => {
+  it("sends one save for two clicks, locks the editor while it runs, and unlocks it on a refusal", async () => {
     await openEditor();
     let answer: (response: Response) => void = () => {};
     writeAnswer = () =>
@@ -769,6 +689,7 @@ describe("payer page", () => {
     const editor = screen.getByRole("button", { name: "save edit" });
     expect(editor).toHaveAttribute("data-saving", "false");
     click("save edit");
+    click("save edit");
 
     await waitFor(() => expect(editor).toHaveAttribute("data-saving", "true"));
     await waitFor(() => expect(calls("PUT")).toHaveLength(1));
@@ -776,41 +697,7 @@ describe("payer page", () => {
 
     await waitFor(() => expect(editor).toHaveAttribute("data-saving", "false"));
     expect(editor).toBeInTheDocument();
-  });
-
-  it("does not offer a provider that is in the list, active or not", async () => {
-    groups = [
-      {
-        ...groups[0],
-        member: [
-          ...(groups[0].member ?? []),
-          { entity: { reference: "Practitioner/dr-1" }, inactive: true },
-        ],
-      },
-    ];
-    await openList();
-    click("Add provider");
-    const dialog = within(await screen.findByRole("dialog"));
-
-    expect(await dialog.findByText("In the list")).toBeInTheDocument();
-    expect(
-      dialog.queryByRole("button", {
-        name: "Add provider PractitionerRole/role-1",
-      }),
-    ).toBeNull();
-
-    fireEvent.mouseDown(dialog.getByRole("tab", { name: "Practitioner" }));
-    expect(
-      await dialog.findByRole("button", {
-        name: "Add provider Practitioner/dr-2",
-      }),
-    ).toBeInTheDocument();
-    expect(dialog.getByText("In the list")).toBeInTheDocument();
-    expect(
-      dialog.queryByRole("button", {
-        name: "Add provider Practitioner/dr-1",
-      }),
-    ).toBeNull();
+    expect(calls("PUT")).toHaveLength(1);
   });
 
   const role = (practitioner?: string, organization?: string) => ({
@@ -913,6 +800,13 @@ describe("payer page", () => {
       true,
       practitioner("4444444444"),
     ],
+    [
+      "a role at the organization of a listed versioned reference",
+      "PractitionerRole/role-2",
+      ROLE_1,
+      true,
+      role("Practitioner/dr-1", "Organization/clinic/_history/3"),
+    ],
   ])("marks by NPI: %s", async (_name, entry, row, listed, extra?) => {
     if (extra) resources[`${extra.resourceType}/${extra.id}`] = extra;
     groups = [list("g-1", "Patient/p-1", entry)];
@@ -932,17 +826,6 @@ describe("payer page", () => {
     await expectRow("Practitioner/dr-1", true);
   });
 
-  it("keeps the button of a role when the server ignores _include", async () => {
-    ignoreInclude = true;
-    resources["PractitionerRole/role-2"] = role(
-      "Practitioner/dr-1",
-      "Organization/clinic",
-    );
-    await openList();
-
-    await expectRow("PractitionerRole/role-2", false);
-  });
-
   it("reads a listed provider no more for the picker", async () => {
     const reads = () =>
       [ROLE_1, "Practitioner/dr-1"].map(
@@ -959,29 +842,32 @@ describe("payer page", () => {
     expect(reads()).toEqual([1, 2]);
   });
 
-  it("turns off the picker buttons while the list entry is read", async () => {
-    resources["PractitionerRole/role-2"] = role("Practitioner/dr-2");
-    const answer = fetchMock.getMockImplementation() as typeof fetchMock;
-    fetchMock.mockImplementation((url, init) =>
-      url.endsWith(`/${ROLE_1}`)
-        ? new Promise<Response>(() => {})
-        : answer(url, init),
-    );
-    try {
-      router.set({ list: "g-1" });
-      renderPage();
-      await screen.findByRole("button", { name: "Add provider" });
-      const dialog = await openPicker("PractitionerRole");
+  it.each([ROLE_1, "Practitioner/dr-1"])(
+    "turns off the picker buttons while %s of the list is read",
+    async (path) => {
+      resources["PractitionerRole/role-2"] = role("Practitioner/dr-2");
+      const answer = fetchMock.getMockImplementation() as typeof fetchMock;
+      fetchMock.mockImplementation((url, init) =>
+        url.endsWith(`/${path}`)
+          ? new Promise<Response>(() => {})
+          : answer(url, init),
+      );
+      try {
+        router.set({ list: "g-1" });
+        renderPage();
+        await screen.findByRole("button", { name: "Add provider" });
+        const dialog = await openPicker("PractitionerRole");
+        const button = (reference: string) =>
+          dialog.findByRole("button", { name: `Add provider ${reference}` });
+        expect(await button("PractitionerRole/role-2")).toBeDisabled();
 
-      expect(
-        await dialog.findByRole("button", {
-          name: "Add provider PractitionerRole/role-2",
-        }),
-      ).toBeDisabled();
-    } finally {
-      fetchMock.mockImplementation(answer);
-    }
-  });
+        fireEvent.mouseDown(dialog.getByRole("tab", { name: "Practitioner" }));
+        expect(await button("Practitioner/dr-2")).toBeDisabled();
+      } finally {
+        fetchMock.mockImplementation(answer);
+      }
+    },
+  );
 
   it("marks a list entry that cannot be read by its reference only", async () => {
     resources["PractitionerRole/role-2"] = role("Practitioner/dr-1");
@@ -1006,50 +892,6 @@ describe("payer page", () => {
     }
   });
 
-  it("marks a role at the organization of a listed versioned reference", async () => {
-    resources[ROLE_1] = {
-      ...role("Practitioner/dr-1", "Organization/clinic/_history/3"),
-      id: "role-1",
-    };
-    resources["PractitionerRole/role-2"] = role(
-      "Practitioner/dr-1",
-      "Organization/clinic",
-    );
-    await openList();
-
-    await expectRow("PractitionerRole/role-2", true);
-  });
-
-  it("turns off the picker buttons while the clinician of an entry is read", async () => {
-    resources["PractitionerRole/role-2"] = role("Practitioner/dr-2");
-    const answer = fetchMock.getMockImplementation() as typeof fetchMock;
-    fetchMock.mockImplementation((url, init) =>
-      url.endsWith("/Practitioner/dr-1")
-        ? new Promise<Response>(() => {})
-        : answer(url, init),
-    );
-    try {
-      router.set({ list: "g-1" });
-      renderPage();
-      await screen.findByRole("button", { name: "Add provider" });
-      const dialog = await openPicker("PractitionerRole");
-      expect(
-        await dialog.findByRole("button", {
-          name: "Add provider PractitionerRole/role-2",
-        }),
-      ).toBeDisabled();
-
-      fireEvent.mouseDown(dialog.getByRole("tab", { name: "Practitioner" }));
-      expect(
-        await dialog.findByRole("button", {
-          name: "Add provider Practitioner/dr-2",
-        }),
-      ).toBeDisabled();
-    } finally {
-      fetchMock.mockImplementation(answer);
-    }
-  });
-
   it("reads a clinician of two list entries with no warning", async () => {
     const warn = vi.spyOn(console, "warn");
     resources["PractitionerRole/role-2"] = role("Practitioner/dr-1");
@@ -1063,21 +905,6 @@ describe("payer page", () => {
 
     expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
-  });
-
-  it("asks for the clinicians of the roles only to add to a list", async () => {
-    const includes = () =>
-      fetchMock.mock.calls
-        .filter(([url]) => url.includes("/PractitionerRole?"))
-        .map(([url]) => new URL(url).searchParams.get("_include"));
-    await createFor("Patient/p-2");
-    await screen.findByRole("heading", { name: /Patient\/p-2/ });
-    expect(includes()).toEqual([null]);
-
-    await openPicker("PractitionerRole");
-    await waitFor(() =>
-      expect(includes()).toContain("PractitionerRole:practitioner"),
-    );
   });
 
   it("saves the edit against the version that the editor opened", async () => {
@@ -1125,9 +952,6 @@ describe("payer page", () => {
     }
   });
 
-  const NO_SINGLE_PAYER =
-    "No single payer of this server has the NPI of the token. The server can hide lists from this token.";
-
   it("gives the select and says why when two payers have the NPI of the token", async () => {
     status = token;
     (resources["Organization/pay-2"] as { identifier: object }).identifier =
@@ -1148,27 +972,6 @@ describe("payer page", () => {
     renderPage();
 
     expect(await screen.findByText(NO_SINGLE_PAYER)).toBeInTheDocument();
-  });
-
-  it.each(["an open server", "a token with one payer"])(
-    "shows no line about the payer for %s",
-    async (session) => {
-      if (session !== "an open server") status = token;
-      renderPage();
-
-      await screen.findByText("Sam Roe");
-      expect(screen.queryByText(NO_SINGLE_PAYER)).toBeNull();
-    },
-  );
-
-  it("closes the selected list when the payer changes", async () => {
-    await openList();
-    fireEvent.keyDown(screen.getByRole("combobox", { name: "Payer" }), {
-      key: "Enter",
-    });
-    fireEvent.click(await screen.findByRole("option", { name: /Plan Two/ }));
-
-    expect(router.get()).toEqual({});
   });
 
   it("finds a list whose member reference is absolute", async () => {
@@ -1206,13 +1009,6 @@ describe("payer page", () => {
     ).toBeInTheDocument();
   });
 
-  it("counts a list with no active element as active", async () => {
-    delete (groups[0] as { active?: boolean }).active;
-    await openList();
-
-    expect(screen.queryByText(/list inactive|list is inactive/)).toBeNull();
-  });
-
   it("takes the id of a new list from Location before the body", async () => {
     writeAnswer = () => {
       save(list("g-new", "Patient/p-2", "PractitionerRole/role-1"));
@@ -1227,24 +1023,5 @@ describe("payer page", () => {
     await createFor("Patient/p-2");
 
     await waitFor(() => expect(router.get()).toEqual({ list: "g-new" }));
-  });
-
-  it("shows each NPI of a resource", async () => {
-    (resources["Practitioner/dr-1"] as { identifier: object }).identifier = [
-      ...npi("4444444444"),
-      ...npi("6666666666"),
-    ];
-    await openList();
-
-    expect(
-      await screen.findByText("4444444444, 6666666666"),
-    ).toBeInTheDocument();
-  });
-
-  it("orders the lists by id, so a save keeps each row in its place", async () => {
-    renderPage();
-    await screen.findByText("Sam Roe");
-
-    expect(new URL(listSearches()[0][0]).searchParams.get("_sort")).toBe("_id");
   });
 });

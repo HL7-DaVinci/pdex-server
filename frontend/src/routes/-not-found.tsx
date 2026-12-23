@@ -8,10 +8,10 @@ export function NotFoundComponent() {
       <h1 className="text-5xl font-bold text-foreground">404</h1>
 
       <div className="mt-4 space-y-2">
-        <h2 className="text-xl font-semibold">Page not found</h2>
+        <h2 className="text-xl">Page not found</h2>
         <p className="text-muted-foreground">
-          The page you're looking for doesn't exist or has been moved. Check the
-          URL or navigate back to the patient search.
+          The app has no page at this URL. Check the URL or go to the start
+          page.
         </p>
       </div>
 
@@ -19,7 +19,7 @@ export function NotFoundComponent() {
         <Button asChild className="active:scale-[0.98] transition-transform">
           <Link to="/">
             <Home className="h-4 w-4 mr-2" />
-            Back to Patient Search
+            Back to the start page
           </Link>
         </Button>
       </div>

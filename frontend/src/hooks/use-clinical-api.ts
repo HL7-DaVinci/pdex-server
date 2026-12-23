@@ -1,5 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
-import type { Bundle, Condition, MedicationRequest, Patient } from "fhir/r4";
+import { type QueryMeta, useQuery } from "@tanstack/react-query";
+import type { Bundle, Patient } from "fhir/r4";
 import { type FhirError, fhirFetch } from "./use-fhir-api";
 import { useFhirServer } from "./use-fhir-server";
 
@@ -27,7 +27,7 @@ export function useRequiresAuthorization(enabled = true) {
   });
 }
 
-export function usePatient(patientId: string) {
+export function usePatient(patientId: string, meta?: QueryMeta) {
   const { serverUrl } = useFhirServer();
 
   return useQuery({
@@ -35,61 +35,6 @@ export function usePatient(patientId: string) {
     queryFn: () => fhirFetch<Patient>(`${serverUrl}/Patient/${patientId}`),
     staleTime: 60 * 1000,
     enabled: !!serverUrl && !!patientId,
-  });
-}
-
-export function useConditions(patientId: string) {
-  const { serverUrl } = useFhirServer();
-
-  return useQuery({
-    queryKey: ["fhir", "Condition", patientId, serverUrl],
-    queryFn: () =>
-      fhirFetch<Bundle<Condition>>(
-        `${serverUrl}/Condition?patient=${patientId}&_sort=-recorded-date&_count=50`,
-      ),
-    staleTime: 30 * 1000,
-    enabled: !!serverUrl && !!patientId,
-  });
-}
-
-export function useMedicationRequests(patientId: string) {
-  const { serverUrl } = useFhirServer();
-
-  return useQuery({
-    queryKey: ["fhir", "MedicationRequest", patientId, serverUrl],
-    queryFn: () =>
-      fhirFetch<Bundle<MedicationRequest>>(
-        `${serverUrl}/MedicationRequest?patient=${patientId}&_sort=-authoredon&_count=50`,
-      ),
-    staleTime: 30 * 1000,
-    enabled: !!serverUrl && !!patientId,
-  });
-}
-
-export function useConditionCount(patientId: string) {
-  const { serverUrl } = useFhirServer();
-
-  return useQuery({
-    queryKey: ["fhir", "Condition", "count", patientId, serverUrl],
-    queryFn: () =>
-      fhirFetch<Bundle>(
-        `${serverUrl}/Condition?patient=${patientId}&clinical-status=active&_summary=count`,
-      ),
-    staleTime: 60 * 1000,
-    enabled: !!serverUrl && !!patientId,
-  });
-}
-
-export function useMedicationRequestCount(patientId: string) {
-  const { serverUrl } = useFhirServer();
-
-  return useQuery({
-    queryKey: ["fhir", "MedicationRequest", "count", patientId, serverUrl],
-    queryFn: () =>
-      fhirFetch<Bundle>(
-        `${serverUrl}/MedicationRequest?patient=${patientId}&status=active&_summary=count`,
-      ),
-    staleTime: 60 * 1000,
-    enabled: !!serverUrl && !!patientId,
+    meta,
   });
 }

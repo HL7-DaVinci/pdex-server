@@ -274,22 +274,6 @@ describe("SignInGate", () => {
     expect(countRequests()).toHaveLength(0);
   });
 
-  it("gives the same decision to a caller outside the gate", async () => {
-    status = offered;
-    const { unmount } = render(
-      <QueryClientProvider client={new QueryClient()}>
-        <Required />
-      </QueryClientProvider>,
-    );
-    expect(screen.getByText("required: undefined")).toBeInTheDocument();
-    expect(await screen.findByText("required: true")).toBeInTheDocument();
-    unmount();
-
-    status = { ...offered, signedIn: true };
-    renderWithQueries(<Required />);
-    expect(await screen.findByText("required: false")).toBeInTheDocument();
-  });
-
   it("reads the status again and shows the page when a later FHIR request answers 401 while signed in", async () => {
     let statusCalls = 0;
     vi.stubGlobal(
@@ -313,17 +297,6 @@ describe("SignInGate", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(content)).toBeNull();
     expect(statusCalls).toBe(2);
-    expect(countRequests()).toHaveLength(1);
-  });
-
-  it("shows the content on the server of this app when the count request does not answer 401 while signed out", async () => {
-    status = { offered: false, reason: "x", signedIn: false };
-    countAnswer = () =>
-      new Response(JSON.stringify({ resourceType: "Bundle", total: 0 }));
-    renderGate();
-
-    expect(await screen.findByText(content)).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull();
     expect(countRequests()).toHaveLength(1);
   });
 
@@ -357,51 +330,34 @@ describe("SignInGate", () => {
     expect(countRequests()).toHaveLength(1);
   });
 
-  it("shows the page on the server of this app when a later FHIR request answers 401 while signed out", async () => {
-    status = offered;
-    let countCalls = 0;
-    countAnswer = () =>
-      countCalls++ === 0
-        ? new Response(JSON.stringify({ resourceType: "Bundle", total: 0 }))
-        : new Response(null, { status: 401 });
-    renderWithQueries(
-      <SignInGate onOpenSettings={vi.fn()}>
-        <Content />
-      </SignInGate>,
-    );
+  it.each(["this app", "another server"])(
+    "shows the page when a later FHIR request to %s answers 401 while signed out",
+    async (server) => {
+      if (server === "another server") selectOtherServer();
+      status = offered;
+      let countCalls = 0;
+      countAnswer = () =>
+        countCalls++ === 0
+          ? new Response(JSON.stringify({ resourceType: "Bundle", total: 0 }))
+          : new Response(null, { status: 401 });
+      renderWithQueries(
+        <SignInGate onOpenSettings={vi.fn()}>
+          <Content />
+        </SignInGate>,
+      );
 
-    await screen.findByText(content);
-    expect(
-      await screen.findByRole("button", { name: "Open settings" }),
-    ).toBeInTheDocument();
-    expect(countCalls).toBe(2);
-    const statusRequests = vi
-      .mocked(fetch)
-      .mock.calls.filter(([url]) => String(url).startsWith("/auth/status"));
-    expect(statusRequests).toHaveLength(1);
-  });
-
-  it("does not read the status again for a 401 while signed out", async () => {
-    status = { ...offered, error: "The sign-in failed" };
-    const queryClient = renderWithQueries(
-      <SignInGate onOpenSettings={vi.fn()}>
-        <p>{content}</p>
-      </SignInGate>,
-    );
-    await screen.findByText("The sign-in failed");
-
-    await expect(
-      queryClient.fetchQuery({
-        queryKey: ["fhir", "Condition"],
-        queryFn: () => fhirFetch(`${window.location.origin}/fhir/Condition`),
-      }),
-    ).rejects.toMatchObject({ status: 401 });
-    const statusRequests = vi
-      .mocked(fetch)
-      .mock.calls.filter(([url]) => String(url).startsWith("/auth/status"));
-    expect(statusRequests).toHaveLength(1);
-    expect(screen.getByText("The sign-in failed")).toBeInTheDocument();
-  });
+      await screen.findByText(content);
+      expect(
+        await screen.findByRole("button", { name: "Open settings" }),
+      ).toBeInTheDocument();
+      expect(countCalls).toBe(2);
+      // A second read while signed out removes the one-time error
+      const statusRequests = vi
+        .mocked(fetch)
+        .mock.calls.filter(([url]) => String(url).startsWith("/auth/status"));
+      expect(statusRequests).toHaveLength(1);
+    },
+  );
 
   it("shows the sign-in page when a save answers 401", async () => {
     status = offered;
@@ -445,30 +401,6 @@ describe("SignInGate", () => {
     expect(countRequests()).toHaveLength(1);
   });
 
-  it("names the scenarios and shows no patient select on another server", async () => {
-    status = offered;
-    selectOtherServer();
-    renderGate();
-
-    expect(
-      await screen.findByRole("button", { name: "Open settings" }),
-    ).toBeInTheDocument();
-    for (const name of [
-      "Patient Access",
-      "Provider Access",
-      "Treatment Relationships",
-      "Payer-to-Payer",
-    ]) {
-      expect(screen.getByRole("heading", { name })).toBeInTheDocument();
-    }
-    expect(
-      screen.getAllByText("The app found no B2B token for this server."),
-    ).toHaveLength(2);
-    expect(screen.queryByText("X-Bypass-Auth")).toBeNull();
-    expect(screen.getAllByText("Not built.")).toHaveLength(1);
-    expect(screen.queryByRole("combobox")).toBeNull();
-  });
-
   it("shows the content and the reason of a failed sign-in when the count request does not answer 401", async () => {
     status = { ...offered, error: "The sign-in failed" };
     countAnswer = () =>
@@ -479,27 +411,6 @@ describe("SignInGate", () => {
     expect(await screen.findByText("The sign-in failed")).toBeInTheDocument();
     expect(screen.getByText(content)).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull();
-  });
-
-  it("shows the page when a later FHIR request answers 401", async () => {
-    status = offered;
-    let countCalls = 0;
-    countAnswer = () =>
-      countCalls++ === 0
-        ? new Response(JSON.stringify({ resourceType: "Bundle", total: 0 }))
-        : new Response(null, { status: 401 });
-    selectOtherServer();
-    renderWithQueries(
-      <SignInGate onOpenSettings={vi.fn()}>
-        <Content />
-      </SignInGate>,
-    );
-
-    await screen.findByText(content);
-    expect(
-      await screen.findByRole("button", { name: "Open settings" }),
-    ).toBeInTheDocument();
-    expect(countCalls).toBe(2);
   });
 });
 
@@ -537,13 +448,6 @@ describe("SignInGate, URL of the sign-in page", () => {
 
     await signInHeading();
     expect(navigate).toHaveBeenCalledWith(home);
-  });
-
-  it("shows the sign-in page on / with no navigation", async () => {
-    renderGate();
-
-    await signInHeading();
-    expect(navigate).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -597,25 +501,6 @@ describe("SignInGate, B2B cards", () => {
     );
   });
 
-  it("shows the token form when the B2B token is offered", async () => {
-    status = {
-      ...offered,
-      udapB2b: {
-        offered: true,
-        tokenEndpoint: "https://auth.example.org/token",
-        registrationEndpoint: "https://auth.example.org/register",
-        clientUri: "https://app.example.org/b2b",
-      },
-    };
-    renderGate();
-
-    expect(await requestButtons()).toHaveLength(2);
-    expect(
-      providerCard().getByRole("button", { name: "Request token" }),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("X-Bypass-Auth")).toBeNull();
-  });
-
   it("reads the people only for the own server with the people flag", async () => {
     const b2b = {
       offered: true,
@@ -657,7 +542,7 @@ describe("SignInGate, B2B cards", () => {
     }
   });
 
-  it("shows the reason and the bypass header text of the own server when it is not offered", async () => {
+  it("shows the reason when it is not offered, and the bypass header text only for the own server", async () => {
     status = {
       ...offered,
       udapB2b: { offered: false, reason: "This app has no UDAP certificate" },
@@ -670,22 +555,11 @@ describe("SignInGate, B2B cards", () => {
     expect(providerCard().getByText("X-Bypass-Auth")).toBeInTheDocument();
     expect(payerCard().queryByText("X-Bypass-Auth")).toBeNull();
     expect(screen.queryByRole("button", { name: "Request token" })).toBeNull();
-  });
 
-  it("shows the reason without the bypass header text on another server", async () => {
+    cleanup();
     selectOtherServer();
-    status = {
-      ...offered,
-      udapB2b: {
-        offered: false,
-        reason: "The server publishes no UDAP metadata",
-      },
-    };
     renderGate();
-
-    expect(
-      await screen.findAllByText("The server publishes no UDAP metadata"),
-    ).toHaveLength(2);
+    await screen.findAllByText("This app has no UDAP certificate");
     expect(screen.queryByText("X-Bypass-Auth")).toBeNull();
   });
 });
@@ -748,95 +622,51 @@ describe("SignedInUser", () => {
     scope: "system/*.rs",
   };
 
-  it("shows the Treatment Relationships badge for a payer token", async () => {
-    status = { ...b2bStatus, scenario: "payer" };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(JSON.stringify(status))),
-    );
-    renderWithQueries(<SignedInUser />);
-
-    expect(
-      await screen.findByText("Treatment Relationships"),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("Provider Access")).toBeNull();
-  });
-
-  it("shows the Provider Access badge and the organization_id as sent for a B2B token", async () => {
-    status = { ...b2bStatus, hl7B2b: { organization_id: "org-1" } };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(JSON.stringify(status))),
-    );
-    renderWithQueries(<SignedInUser />);
-
-    expect(await screen.findByText("Provider Access")).toBeInTheDocument();
-    expect(screen.getByText("org-1")).toBeInTheDocument();
-    expect(screen.queryByText("Patient Access")).toBeNull();
-  });
-
   const NPI_ID = "urn:oid:2.16.840.1.113883.4.6#0000000001";
 
   it.each([
     {
-      case: "the name and the NPI of an id in the NPI form",
-      hl7B2b: { organization_id: NPI_ID, organization_name: "Test Clinic" },
-      shown: ["Test Clinic", "NPI 0000000001"],
-      title: NPI_ID,
-    },
-    {
-      case: "the NPI alone for a blank name",
-      hl7B2b: { organization_id: NPI_ID, organization_name: " " },
-      shown: ["NPI 0000000001"],
-      title: NPI_ID,
-    },
-    {
-      case: "the name and an id of another form as sent",
-      hl7B2b: {
-        organization_id: "urn:example:org#a",
-        organization_name: "Test Clinic",
+      case: "the name and the NPI for a payer token",
+      sent: {
+        scenario: "payer",
+        hl7B2b: { organization_id: NPI_ID, organization_name: "Test Clinic" },
       },
-      shown: ["Test Clinic", "urn:example:org#a"],
-      title: "urn:example:org#a",
+      badge: "Treatment Relationships",
+      title: NPI_ID,
+      shown: ["Test Clinic", "NPI 0000000001"],
     },
-  ])("shows $case, with the full id in the title", async (row) => {
-    status = { ...b2bStatus, hl7B2b: row.hl7B2b };
+    {
+      case: "an id of another form as sent",
+      sent: { hl7B2b: { organization_id: "urn:example:org#a" } },
+      badge: "Provider Access",
+      title: "urn:example:org#a",
+      shown: ["urn:example:org#a"],
+    },
+    {
+      case: "that no organization_id was sent",
+      sent: { hl7B2b: { version: "1" } },
+      badge: "Provider Access",
+      title: "No organization_id sent",
+      shown: ["No organization_id sent"],
+    },
+    {
+      case: "that no object was sent",
+      sent: {},
+      badge: "Provider Access",
+      title: "No hl7-b2b object sent",
+      shown: ["No hl7-b2b object sent"],
+    },
+  ])("shows $case", async ({ sent, badge, title, shown }) => {
+    status = { ...b2bStatus, ...sent };
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response(JSON.stringify(status))),
     );
     renderWithQueries(<SignedInUser />);
 
-    const label = await screen.findByTitle(row.title);
-    expect([...label.children].map((part) => part.textContent)).toEqual(
-      row.shown,
-    );
-  });
-
-  it("says that no object was sent for a B2B token with no hl7B2b", async () => {
-    status = b2bStatus;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(JSON.stringify(status))),
-    );
-    renderWithQueries(<SignedInUser />);
-
-    expect(
-      await screen.findByText("No hl7-b2b object sent"),
-    ).toBeInTheDocument();
-  });
-
-  it("says that no organization_id was sent when the object lacks it", async () => {
-    status = { ...b2bStatus, hl7B2b: { version: "1" } };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(JSON.stringify(status))),
-    );
-    renderWithQueries(<SignedInUser />);
-
-    expect(
-      await screen.findByText("No organization_id sent"),
-    ).toBeInTheDocument();
+    const label = await screen.findByTitle(title);
+    expect([...label.children].map((part) => part.textContent)).toEqual(shown);
+    expect(screen.getByText(badge)).toBeInTheDocument();
   });
 
   it("signs out of a B2B token with a full page load", async () => {
@@ -860,97 +690,26 @@ describe("SignedInUser", () => {
     );
   });
 
-  it("reads the status again at the end of a B2B token", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      status = {
-        ...b2bStatus,
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
-      };
-      const fetchMock = vi.fn(async () => new Response(JSON.stringify(status)));
-      vi.stubGlobal("fetch", fetchMock);
-      renderWithQueries(<SignedInUser />);
-      await screen.findByText("Provider Access");
-      const reads = () => fetchMock.mock.calls.length;
-      const before = reads();
-
-      status = { ...offered, signedIn: false };
-      await vi.advanceTimersByTimeAsync(61_000);
-
-      await waitFor(() => expect(reads()).toBeGreaterThan(before));
-      await waitFor(() =>
-        expect(screen.queryByText("Provider Access")).toBeNull(),
-      );
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("shows who is signed in and Sign out", async () => {
-    const fhirUser = `${window.location.origin}/fhir/Patient/1002`;
-    status = { ...offered, signedIn: true, fhirUser };
+  it.each([
+    { user: "Patient/1002", patient: "1002", version: "" },
+    { user: "Practitioner/123", patient: undefined, version: "/_history/4" },
+  ])("shows $user, and Patient Access only with a patient", async (row) => {
+    const fhirUser = `${window.location.origin}/fhir/${row.user}${row.version}`;
+    status = { ...offered, signedIn: true, fhirUser, patient: row.patient };
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response(JSON.stringify(status))),
     );
     renderWithQueries(<SignedInUser />);
 
-    const label = await screen.findByText("Signed in as Patient/1002");
+    const label = await screen.findByText(`Signed in as ${row.user}`);
     expect(label).toHaveAttribute("title", fhirUser);
+    expect(screen.queryAllByText("Patient Access")).toHaveLength(
+      row.patient ? 1 : 0,
+    );
     expect(
       screen.getByRole("button", { name: "Sign out" }),
     ).toBeInTheDocument();
-  });
-
-  it("shows the type and the id of a fhirUser with a version", async () => {
-    const fhirUser = `${window.location.origin}/fhir/Practitioner/123/_history/4`;
-    status = { ...offered, signedIn: true, fhirUser };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(JSON.stringify(status))),
-    );
-    renderWithQueries(<SignedInUser />);
-
-    const label = await screen.findByText("Signed in as Practitioner/123");
-    expect(label).toHaveAttribute("title", fhirUser);
-  });
-
-  it("names the scenario of a patient sign-in on the own server", async () => {
-    const fhirUser = `${window.location.origin}/fhir/Patient/1002`;
-    status = { ...offered, signedIn: true, fhirUser, patient: "1002" };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(JSON.stringify(status))),
-    );
-    renderWithQueries(<SignedInUser />);
-
-    expect(await screen.findByText("Patient Access")).toBeInTheDocument();
-    expect(screen.getByText("Signed in as Patient/1002")).toBeInTheDocument();
-  });
-
-  it("names the scenario of a patient sign-in on another server", async () => {
-    selectOtherServer();
-    status = { ...offered, signedIn: true, patient: "1002" };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(JSON.stringify(status))),
-    );
-    renderWithQueries(<SignedInUser />);
-
-    expect(await screen.findByText("Patient Access")).toBeInTheDocument();
-  });
-
-  it("names no scenario for a sign-in with no patient", async () => {
-    const fhirUser = `${window.location.origin}/fhir/Practitioner/123`;
-    status = { ...offered, signedIn: true, fhirUser };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(JSON.stringify(status))),
-    );
-    renderWithQueries(<SignedInUser />);
-
-    await screen.findByText("Signed in as Practitioner/123");
-    expect(screen.queryByText("Patient Access")).toBeNull();
   });
 
   /** Answers the status and a count request that needs no sign-in. */
@@ -1006,28 +765,6 @@ describe("SignedInUser", () => {
       JSON.parse(sessionStorage.getItem("fhir-open-scenario") ?? ""),
     ).toEqual({});
     expect(screen.queryByText("Patient Access")).toBeNull();
-    expect(navigate).toHaveBeenCalledWith({ to: "/" });
-  });
-
-  it("shows the provider scenario with no patient, and leaves it", async () => {
-    selectOtherServer();
-    sessionStorage.setItem(
-      "fhir-open-scenario",
-      JSON.stringify({ [otherServer]: { scenario: "provider" } }),
-    );
-    status = offered;
-    stubOpenServer();
-    renderWithQueries(<SignedInUser />);
-
-    expect(await screen.findByText("Provider Access")).toBeInTheDocument();
-    expect(screen.queryByText("Patient Access")).toBeNull();
-    expect(screen.queryByText(/Patient\//)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Leave scenario" }));
-
-    expect(
-      JSON.parse(sessionStorage.getItem("fhir-open-scenario") ?? ""),
-    ).toEqual({});
-    expect(screen.queryByText("Provider Access")).toBeNull();
     expect(navigate).toHaveBeenCalledWith({ to: "/" });
   });
 

@@ -1,12 +1,14 @@
 import { Link } from "@tanstack/react-router";
 import type { FhirResource, Group, Patient } from "fhir/r4";
 import { ErrorIssues } from "@/components/async-job/error-issues";
-import { useNdjsonFile } from "@/components/async-job/ndjson-file";
+import { BadLines, useNdjsonFile } from "@/components/async-job/ndjson-file";
 import { ClinicalTable } from "@/components/clinical-table";
 import { JsonButton } from "@/components/member/fhir-details";
 import { QueryError } from "@/components/query-error";
+import { ValueLines } from "@/components/value-lines";
 import type { Manifest } from "@/lib/async-job";
 import { formatPatientName } from "@/lib/clinical-formatters";
+import { referenceText } from "@/lib/group-format";
 import { type GroupBucket, groupBucket } from "@/lib/provider-match";
 
 const PARAMETER_BUCKETS = new Map<string, GroupBucket>([
@@ -74,25 +76,20 @@ function GroupsTable({ cards }: { cards: GroupCardData[] }) {
         },
         {
           header: "Profile",
-          accessor: (card) =>
-            (card.group.meta?.profile ?? []).map((profile) => (
-              <p key={profile} className="font-mono text-xs break-all">
-                {profile}
-              </p>
-            )),
+          accessor: (card) => (
+            <ValueLines values={card.group.meta?.profile ?? []} />
+          ),
         },
         {
           header: "Code",
-          accessor: (card) =>
-            (card.group.code?.coding ?? []).map((coding, index) => (
-              <span
-                // biome-ignore lint/suspicious/noArrayIndexKey: codings of a read Group never reorder, and two can be equal
-                key={`${coding.system}|${coding.code}|${index}`}
-                className="mr-2 font-mono text-xs"
-              >
-                {coding.code}
-              </span>
-            )),
+          className: "whitespace-nowrap",
+          accessor: (card) => (
+            <ValueLines
+              values={(card.group.code?.coding ?? []).map(
+                (coding) => coding.code ?? "",
+              )}
+            />
+          ),
         },
         {
           header: "Actions",
@@ -128,7 +125,7 @@ function outcomeRows(cards: GroupCardData[]): OutcomeRow[] {
   return cards.flatMap((card) => {
     const outcome = bucketOf(card);
     return (card.group.member ?? []).map(({ entity }) => {
-      const reference = entity.reference ?? entity.display ?? "-";
+      const reference = referenceText(entity) || "-";
       const containedPatient = (ref: string | undefined) =>
         (card.group.contained ?? []).find(
           (resource): resource is Patient =>
@@ -161,7 +158,7 @@ function OutcomeSummary({ rows }: { rows: OutcomeRow[] }) {
   const other = count("unknown");
   return (
     <section className="space-y-3 border-t pt-4">
-      <h3 className="text-sm font-semibold">
+      <h3>
         Outcome
         <span className="ml-2 text-sm font-normal text-muted-foreground">
           {`matched ${count("matched")}, non-matched ${count("non-matched")}, consent-constrained ${count("consent-constrained")}${other > 0 ? `, other ${other}` : ""}`}
@@ -184,7 +181,7 @@ function OutcomeSummary({ rows }: { rows: OutcomeRow[] }) {
         ]}
         data={rows}
         keyExtractor={(_, index) => index}
-        emptyMessage="No member in the result Groups"
+        emptyMessage="No member in the result Groups."
       />
     </section>
   );
@@ -205,16 +202,12 @@ function ResultFile({ url }: { url: string }) {
     <div className="space-y-4">
       <p className="font-mono text-xs text-muted-foreground break-all">{`GET ${url}`}</p>
       <QueryError error={query.error} />
-      {badLines.length > 0 && (
-        <p className="text-sm text-destructive">
-          {`Lines that are not a JSON object: ${badLines.join(", ")}`}
-        </p>
-      )}
+      <BadLines lines={badLines} />
       {cards.length > 0 && (
         <>
           <OutcomeSummary rows={outcomeRows(cards)} />
           <section className="space-y-3 border-t pt-4">
-            <h3 className="text-sm font-semibold">Groups</h3>
+            <h3>Groups</h3>
             <GroupsTable cards={cards} />
           </section>
         </>

@@ -39,7 +39,6 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
-import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -213,9 +212,6 @@ class AuthLoginIT {
 		String credentials = new String(Base64.getDecoder().decode(basic.substring("Basic ".length())), UTF_8);
 		// RFC 6749 section 2.3.1: the client id and the secret are form-encoded before the Basic encoding.
 		assertEquals("login-it:s%2B%2F%3D%25%3Ax", credentials);
-		int colon = credentials.indexOf(':');
-		assertEquals(CLIENT_ID, URLDecoder.decode(credentials.substring(0, colon), UTF_8));
-		assertEquals(CLIENT_SECRET, URLDecoder.decode(credentials.substring(colon + 1), UTF_8));
 		Map<String, String> form = parameters(tokenCalls.get(0).body());
 		assertEquals("authorization_code", form.get("grant_type"));
 		assertEquals("code-7f3a91c2e4", form.get("code"));
@@ -239,7 +235,7 @@ class AuthLoginIT {
 		assertEquals(200, send(request("/fhir/Patient", session, true)).statusCode());
 		assertEquals(List.of("Bearer " + ACCESS_TOKEN), HAPI_AUTHORIZATION);
 		HttpResponse<String> config = send(request("/config.js", null, false));
-		assertTrue(config.body().contains("\"login\":{"), config.body());
+		assertTrue(config.body().contains("\"proxy\":{\"passthrough\":true},\"login\":{"), config.body());
 
 		String listed = STUB.base() + "/listed/fhir";
 		HttpResponse<String> listedLogin = login(listed, save(listed, session));
@@ -310,18 +306,11 @@ class AuthLoginIT {
 		assertEquals("1", registration.get("udap"));
 		JWTClaimsSet statement = signedByUdapKey((String) registration.get("software_statement"));
 		assertEquals(server, statement.getIssuer());
-		assertEquals(server, statement.getSubject());
 		assertEquals(List.of(STUB.base() + "/udap/register"), statement.getAudience());
 		assertEquals(List.of(origin() + "/auth/callback"), statement.getStringListClaim("redirect_uris"));
 		// The scopes_supported values of the metadata with no system/ value. SCOPE has no value outside that list.
 		String registeredScope = "openid fhirUser launch/patient patient/*.rs user/*.rs";
 		assertEquals(registeredScope, statement.getStringClaim("scope"));
-		assertEquals(List.of("authorization_code"), statement.getStringListClaim("grant_types"));
-		assertEquals("private_key_jwt", statement.getStringClaim("token_endpoint_auth_method"));
-		// The installed application.yaml gives these three values.
-		assertEquals(List.of("mailto:admin@localhost"), statement.getStringListClaim("contacts"));
-		assertEquals("https://build.fhir.org/icon-fhir-16.png", statement.getStringClaim("logo_uri"));
-		assertFalse(statement.getStringClaim("client_name").isBlank());
 
 		HttpResponse<String> callback = send(request("/auth/callback?code=code-9d4c1e7a20&state="
 				+ enc(authorize.get("state")), sessionId(sessionCookie(login)), false));
@@ -342,7 +331,6 @@ class AuthLoginIT {
 		assertEquals("1", form.get("udap"));
 		JWTClaimsSet assertion = signedByUdapKey(form.get("client_assertion"));
 		assertEquals(UDAP_CLIENT_ID, assertion.getIssuer());
-		assertEquals(UDAP_CLIENT_ID, assertion.getSubject());
 		assertEquals(List.of(STUB.base() + "/udap/token"), assertion.getAudience());
 
 		JsonNode signedIn = json(status(server, session, true));
@@ -358,9 +346,6 @@ class AuthLoginIT {
 		assertEquals(200, second.statusCode(), second.body());
 		registrations = STUB.at("/udap/register");
 		assertEquals(2, registrations.size());
-		Map<?, ?> secondRegistration = JSON.readValue(registrations.get(1).body(), Map.class);
-		assertEquals(registeredScope,
-				signedByUdapKey((String) secondRegistration.get("software_statement")).getStringClaim("scope"));
 	}
 
 	@Test

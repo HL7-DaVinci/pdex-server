@@ -11,6 +11,8 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.List;
+
 import org.hl7.fhir.instance.model.api.IIdType;
 import org.hl7.fhir.r4.model.Organization;
 import org.hl7.fhir.r4.model.Reference;
@@ -19,7 +21,9 @@ import org.junit.jupiter.api.Test;
 
 import ca.uhn.fhir.jpa.api.dao.DaoRegistry;
 import ca.uhn.fhir.jpa.api.dao.IFhirResourceDao;
+import ca.uhn.fhir.jpa.searchparam.SearchParameterMap;
 import ca.uhn.fhir.rest.api.server.RequestDetails;
+import ca.uhn.fhir.rest.server.SimpleBundleProvider;
 
 class PayerResolverTest {
 
@@ -58,6 +62,18 @@ class PayerResolverTest {
     assertNull(resolve("http://a.example/fhir2/Organization/payer-a", BASE));
     assertNull(resolve(BASE + "/Organization/payer-a", null));
     verify(organizationDao, never()).read(any(IIdType.class), any(RequestDetails.class));
+  }
+
+  @Test
+  void sharedNpiNamesThePayerAndNotTheProvider() {
+    Organization provider = new Organization();
+    provider.setId("Organization/provider-a");
+    when(organizationDao.search(any(SearchParameterMap.class), any(RequestDetails.class)))
+        .thenReturn(new SimpleBundleProvider(List.of(provider, payer)));
+    Reference payor = new Reference();
+    payor.getIdentifier().setSystem("http://hl7.org/fhir/sid/us-npi").setValue("1999900016");
+
+    assertSame(payer, new PayerResolver(daoRegistry).resolve(payor, BASE));
   }
 
   private Organization resolve(String reference, String serverBase) {

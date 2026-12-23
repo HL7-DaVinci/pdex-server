@@ -5,9 +5,12 @@ import {
   useParams,
 } from "@tanstack/react-router";
 import type { Group } from "fhir/r4";
-import { type ReactNode, useReducer, useState } from "react";
+import { useReducer, useState } from "react";
 import { JobResults } from "@/components/async-job/job-results";
 import { ClinicalTable } from "@/components/clinical-table";
+import { Count } from "@/components/count";
+import { Detail, DetailList } from "@/components/detail-list";
+import { LoadingLine } from "@/components/loading-line";
 import { JsonButton } from "@/components/member/fhir-details";
 import { ExportRequest } from "@/components/provider/export-request";
 import { QueryError } from "@/components/query-error";
@@ -29,6 +32,7 @@ import {
   referenceText,
   tokenText,
 } from "@/lib/group-format";
+import { formatPeriod } from "@/lib/member-record";
 
 type Step = "group" | "export" | "results";
 const STEPS: Step[] = ["group", "export", "results"];
@@ -51,7 +55,7 @@ function GroupPage() {
   // The job list must not be read before the requester is settled
   const requester = useMatchRequester(serverUrl);
   if (requester.keyLoading) {
-    return <p className="p-6 text-xs text-muted-foreground">Loading...</p>;
+    return <LoadingLine className="p-6" />;
   }
   // The request body belongs to one server and one Group, and the jobs also to one requester
   return (
@@ -99,7 +103,11 @@ function GroupContent({
       goTo("results", job.id);
     },
   });
-  const { data: group, error } = useQuery<Group, FhirError>({
+  const {
+    data: group,
+    error,
+    isLoading,
+  } = useQuery<Group, FhirError>({
     queryKey: ["fhir", "Group", groupId, serverUrl],
     queryFn: () =>
       fhirFetch<Group>(`${serverUrl}/Group/${encodeURIComponent(groupId)}`),
@@ -115,12 +123,13 @@ function GroupContent({
       </div>
     );
   }
+  if (isLoading) return <LoadingLine className="p-6" />;
   if (!group) return null;
 
   return (
     <div className="p-6 space-y-6">
       <div className="flex items-center gap-3">
-        <h2 className="font-mono text-base font-semibold">{`Group/${group.id}`}</h2>
+        <h2 className="font-mono">{`Group/${group.id}`}</h2>
         <JsonButton resource={group} />
       </div>
 
@@ -135,17 +144,17 @@ function GroupContent({
       />
       {step === "group" && (
         <>
-          <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 text-sm">
-            <Field label="meta.profile">
+          <DetailList>
+            <Detail label="meta.profile" mono>
               <ValueLines values={group.meta?.profile ?? []} />
-            </Field>
-            <Field label="code">
+            </Detail>
+            <Detail label="code" mono>
               <ValueLines values={codesText(group.code)} />
-            </Field>
-            <Field label="identifier">
+            </Detail>
+            <Detail label="identifier" mono>
               <ValueLines values={(group.identifier ?? []).map(tokenText)} />
-            </Field>
-            <Field label="managingEntity">
+            </Detail>
+            <Detail label="managingEntity" mono>
               <ValueLines
                 values={
                   group.managingEntity
@@ -153,11 +162,11 @@ function GroupContent({
                     : []
                 }
               />
-            </Field>
-          </dl>
+            </Detail>
+          </DetailList>
 
           <section className="space-y-3">
-            <h3 className="text-sm font-semibold">Characteristics</h3>
+            <h3>Characteristics</h3>
             <ClinicalTable
               data={group.characteristic ?? []}
               keyExtractor={(_characteristic, index) => index}
@@ -186,21 +195,16 @@ function GroupContent({
                 {
                   header: "Period",
                   accessor: (characteristic) =>
-                    [characteristic.period?.start, characteristic.period?.end]
-                      .filter(Boolean)
-                      .join(" to "),
-                  className: "font-mono text-xs",
+                    formatPeriod(characteristic.period),
                 },
               ]}
             />
           </section>
 
           <section className="space-y-3">
-            <h3 className="text-sm font-semibold">
-              Members{" "}
-              <span className="tabular font-normal text-muted-foreground">
-                ({group.member?.length ?? 0})
-              </span>
+            <h3>
+              Members
+              <Count value={group.member?.length ?? 0} />
             </h3>
             <ClinicalTable
               data={group.member ?? []}
@@ -246,14 +250,5 @@ function GroupContent({
         <JobResults jobs={jobs} jobId={jobId} onRemoved={refreshJobs} />
       )}
     </div>
-  );
-}
-
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <>
-      <dt className="font-mono text-xs text-muted-foreground">{label}</dt>
-      <dd>{children}</dd>
-    </>
   );
 }

@@ -22,3 +22,6 @@ if (globalThis.localStorage === undefined) {
     } satisfies Storage,
   });
 }
+
+// jsdom has no scrollIntoView
+Element.prototype.scrollIntoView = () => {};

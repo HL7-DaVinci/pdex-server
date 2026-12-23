@@ -1,6 +1,7 @@
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
+  emptyCountText,
   emptyFieldCount,
   fieldsFromBlock,
   type MemberBlock,
@@ -25,17 +26,14 @@ export function MemberList({
 }) {
   return (
     <div className="space-y-3">
-      <h3 className="text-sm font-semibold">Members of the request</h3>
+      <h3>Members of the request</h3>
       <ul className="space-y-1">
         {members.map(({ key, block }, index) => {
           const { birthDate, memberId } = fieldsFromBlock(block);
           // One count at a time: a missing required element outranks an empty field
           const missing = missingElements(block).length;
           const empty = missing > 0 ? 0 : emptyFieldCount(block);
-          const emptyText =
-            empty > 0
-              ? `${empty} empty ${empty === 1 ? "field" : "fields"}`
-              : "";
+          const emptyText = empty > 0 ? emptyCountText(empty) : "";
           const warning = missing > 0 ? missingCountText(missing) : "";
           const label = memberLabel(block);
           return (

@@ -127,12 +127,12 @@ describe("MatchResult", () => {
       within(rows[1]).getByText("Patient/payer-member-001"),
     ).toBeInTheDocument();
     expect(
-      within(rows[1]).getByText("Johnson, Robert - 1965-03-15"),
+      within(rows[1]).getByText("Robert Johnson - 1965-03-15"),
     ).toBeInTheDocument();
     expect(within(rows[2]).getByText("#prov-patient-2")).toBeInTheDocument();
     expect(within(rows[2]).getByText("non-matched")).toBeInTheDocument();
     expect(
-      within(rows[2]).getByText("Smith, Jane - 1978-06-22"),
+      within(rows[2]).getByText("Jane Smith - 1978-06-22"),
     ).toBeInTheDocument();
   });
 
@@ -182,7 +182,7 @@ describe("MatchResult", () => {
     const rows = within((await screen.findAllByRole("table"))[0]).getAllByRole(
       "row",
     );
-    expect(within(rows[1]).getByText("Okafor, Ada - 1980-01-02")).toBeVisible();
+    expect(within(rows[1]).getByText("Ada Okafor - 1980-01-02")).toBeVisible();
     expect(within(rows[1]).getByText("Patient/member-1")).toBeVisible();
   });
 

@@ -108,6 +108,7 @@ function serve({
     Organization
   >,
   priorSearchStatus = 200,
+  consentReadStatus = 200,
 } = {}) {
   let stored = consents;
   fetchMock.mockImplementation((url, init) => {
@@ -140,6 +141,9 @@ function serve({
               statusText: "Server Error",
             }),
       );
+    }
+    if (consentReadStatus >= 400 && !searchParamsOf(url).has("category")) {
+      return Promise.resolve(new Response("{}", { status: consentReadStatus }));
     }
     return Promise.resolve(consentResponse(url, stored));
   });
@@ -206,6 +210,15 @@ describe("PayerToPayer", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("shows the error of the complete Consent read in the section", async () => {
+    serve({ consentReadStatus: 500 });
+    renderSection();
+    expect(await within(region()).findByRole("alert")).toHaveTextContent(
+      "FHIR request failed: 500",
+    );
+    expect(screen.getByText("coverage-prior")).toBeInTheDocument();
   });
 
   it("shows the heading, the line and the empty message", async () => {

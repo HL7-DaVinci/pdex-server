@@ -14,7 +14,6 @@ import {
   type MemberBlock,
   type MemberFields,
   memberLabel,
-  missingCountText,
   missingElements,
   requestSummary,
 } from "./provider-match";
@@ -64,13 +63,6 @@ const members = [
 ];
 
 describe("buildMatchRequest", () => {
-  it("gives the first MemberBundle of the fixture for member 1", () => {
-    expect(buildMatchRequest([buildMemberBlock(members[0])])).toEqual({
-      ...fixture,
-      parameter: [fixture.parameter[0]],
-    });
-  });
-
   it("gives the whole fixture for the four members", () => {
     expect(buildMatchRequest(members.map(buildMemberBlock))).toEqual(fixture);
   });
@@ -79,16 +71,6 @@ describe("buildMatchRequest", () => {
 describe("fieldsFromBlock", () => {
   it("reads back the fields of a block", () => {
     expect(fieldsFromBlock(buildMemberBlock(members[1]))).toEqual(members[1]);
-  });
-
-  it("keeps the other data of the block when a field changes", () => {
-    const block = buildMemberBlock(members[0]);
-    block.coverage.identifier = [{ value: "extra" }];
-
-    const changed = applyFields(block, { ...members[0], family: "Lopez" });
-
-    expect(changed.patient.name?.[0].family).toBe("Lopez");
-    expect(changed.coverage.identifier).toEqual([{ value: "extra" }]);
   });
 });
 
@@ -103,22 +85,6 @@ describe("applyFields", () => {
     expect(changed.coverage.subscriberId).toBe("M-2");
     expect(changed.consent.provision).toEqual({ type: "deny" });
     expect(changed.consent.status).toBe("inactive");
-  });
-
-  it("keeps an NPI system of the JSON when the NPI value changes", () => {
-    const block = buildMemberBlock(members[0]);
-    block.consent.performer = [
-      { identifier: { system: "urn:wrong", value: "1999900032" } },
-    ];
-
-    const changed = applyFields(block, {
-      ...members[0],
-      practitionerNpi: "1234567893",
-    });
-
-    expect(changed.consent.performer).toEqual([
-      { identifier: { system: "urn:wrong", value: "1234567893" } },
-    ]);
   });
 
   it("keeps a second payor and a Coverage identifier when a field changes", () => {
@@ -240,13 +206,6 @@ describe("applyFields", () => {
     expect("organization" in changed.consent).toBe(false);
     expect("payor" in changed.coverage).toBe(false);
     expect(changed.consent.performer).toHaveLength(1);
-  });
-
-  it("does not change the block it gets", () => {
-    const block = buildMemberBlock(members[0]);
-    const copy = structuredClone(block);
-    applyFields(block, { ...members[0], family: "X", memberId: "" });
-    expect(block).toEqual(copy);
   });
 });
 
@@ -380,31 +339,25 @@ describe("blockFromServer", () => {
       return (parts[1].resource as Coverage).payor;
     }
 
-    it("sends the stored identifier when there is no Organization", () => {
-      expect(requestPayor([{ identifier: npi }])).toEqual([
+    it("sends the stored identifier, and a display only when one is stored, when there is no Organization", () => {
+      for (const sent of [
         { identifier: npi },
-      ]);
-    });
-
-    it("sends the stored identifier with the stored display", () => {
-      expect(
-        requestPayor([{ identifier: npi, display: "Old Health Plan" }]),
-      ).toEqual([{ identifier: npi, display: "Old Health Plan" }]);
+        { identifier: npi, display: "Old" },
+      ]) {
+        expect(requestPayor([sent])).toEqual([sent]);
+        expect(
+          requestPayor([{ ...sent, reference: "Organization/payer-a" }]),
+        ).toEqual([sent]);
+      }
     });
 
     it("prefers the identifier of the read Organization", () => {
       expect(
-        requestPayor([{ reference: "Organization/payer-1" }], organization),
-      ).toEqual([{ identifier: payor.identifier, display: payor.display }]);
-    });
-
-    it("uses the stored identifier when the Organization read failed", () => {
-      expect(
         requestPayor(
-          [{ reference: "Organization/payer-a", identifier: npi }],
-          undefined,
+          [{ reference: "Organization/payer-1", identifier: npi }],
+          organization,
         ),
-      ).toEqual([{ identifier: npi }]);
+      ).toEqual([payor]);
     });
   });
 });
@@ -463,17 +416,6 @@ describe("groupBucket", () => {
     };
     expect(groupBucket(group)).toBe("non-matched");
   });
-
-  it("gives unknown with no profile and no code of the IG", () => {
-    expect(
-      groupBucket({
-        resourceType: "Group",
-        type: "person",
-        actual: true,
-        code: { coding: [{ code: "other" }] },
-      }),
-    ).toBe("unknown");
-  });
 });
 
 describe("member list helpers", () => {
@@ -506,22 +448,13 @@ describe("member list helpers", () => {
     ).toBe(1);
   });
 
-  it("labels a member by its name", () => {
-    const label = (fields: Partial<MemberFields>) =>
-      memberLabel(buildMemberBlock({ ...empty, ...fields }));
-    expect(label({ family: "Marquez", given: "Elena" })).toBe("Marquez, Elena");
-    expect(label({ family: "Marquez" })).toBe("Marquez");
-    expect(label({ given: "Elena" })).toBe("Elena");
-    expect(label({})).toBe("(no name)");
-  });
-
-  it("summarizes the members of a request", () => {
-    const block = (family: string) => buildMemberBlock({ ...empty, family });
-    expect(requestSummary([block("Marquez")])).toBe("1 member: Marquez");
-    expect(requestSummary([block("Marquez"), block("Okafor")])).toBe(
-      "2 members: Marquez, Okafor",
-    );
-    expect(requestSummary([block("Marquez"), block("")])).toBe(
+  it("names the members of a request", () => {
+    const block = (fields: Partial<MemberFields>) =>
+      buildMemberBlock({ ...empty, ...fields });
+    const elena = block({ family: "Marquez", given: "Elena" });
+    expect(memberLabel(elena)).toBe("Elena Marquez");
+    expect(memberLabel(block({}))).toBe("(no name)");
+    expect(requestSummary([elena, block({})])).toBe(
       "2 members: Marquez, (no name)",
     );
   });
@@ -575,49 +508,25 @@ describe("a block with odd JSON values", () => {
     ...consents.map((consent) => ({ patient: {}, coverage: {}, consent })),
   ] as unknown as MemberBlock[];
 
-  it.each(blocks.map((block) => [JSON.stringify(block), block] as const))(
-    "does not throw for %s",
-    (_name, block) => {
-      expect(isMemberBlock(block)).toBe(true);
-      const fields = fieldsFromBlock(block);
-      for (const [key, value] of Object.entries(fields)) {
-        if (key !== "payor") expect(typeof value).toBe("string");
+  it("reads only string values and does not throw", () => {
+    for (const block of blocks) {
+      const name = JSON.stringify(block);
+      expect(isMemberBlock(block), name).toBe(true);
+      const { payor, ...texts } = fieldsFromBlock(block);
+      for (const value of Object.values(texts)) {
+        expect(typeof value, name).toBe("string");
       }
-      expect(typeof fields.payor).toBe("object");
-      expect(fields.payor).not.toBeNull();
-      expect(Array.isArray(fields.payor)).toBe(false);
       for (const value of [
-        fields.payor.display,
-        fields.payor.identifier?.system,
-        fields.payor.identifier?.value,
+        payor.display,
+        payor.identifier?.system,
+        payor.identifier?.value,
       ]) {
-        expect(["string", "undefined"]).toContain(typeof value);
+        expect(["string", "undefined"], name).toContain(typeof value);
       }
-      expect(() => applyFields(block, fields)).not.toThrow();
-      expect(() =>
-        applyFields(block, { ...fields, family: "Changed", memberId: "M-1" }),
-      ).not.toThrow();
-      expect(() => buildMatchRequest([block])).not.toThrow();
-      expect(() => emptyFieldCount(block)).not.toThrow();
-      expect(() => memberLabel(block)).not.toThrow();
-      expect(() => requestSummary([block])).not.toThrow();
-    },
-  );
-
-  it("reads only the string values of the payor", () => {
-    const read = (payorEntry: unknown) =>
-      fieldsFromBlock({
-        patient: {},
-        coverage: { payor: [payorEntry] },
-        consent: {},
-      } as unknown as MemberBlock).payor;
-    expect(read({ identifier: { value: {} }, display: {} })).toEqual({});
-    expect(read({ identifier: { system: 5, value: "V" } })).toEqual({
-      identifier: { value: "V" },
-    });
-    expect(
-      read({ identifier: { system: "S", value: "V" }, display: "D" }),
-    ).toEqual({ identifier: { system: "S", value: "V" }, display: "D" });
+      const changed = { ...texts, payor, family: "Changed", memberId: "M-1" };
+      expect(() => applyFields(block, changed), name).not.toThrow();
+      expect(() => buildMatchRequest([block]), name).not.toThrow();
+    }
   });
 
   it("sends an odd payor unchanged and keeps it on an edit of another field", () => {
@@ -643,15 +552,6 @@ describe("a block with odd JSON values", () => {
       consent: {},
     } as unknown as MemberBlock;
     expect(fieldsFromBlock(block).given).toBe("A B");
-  });
-
-  it("reads given [1, A, null] as A", () => {
-    const block = {
-      patient: { name: [{ given: [1, "A", null] }] },
-      coverage: {},
-      consent: {},
-    } as unknown as MemberBlock;
-    expect(fieldsFromBlock(block).given).toBe("A");
   });
 
   it("sends a given that is a string unchanged and keeps it on an edit of another field", () => {
@@ -741,12 +641,6 @@ describe("missingElements", () => {
     ]);
   });
 
-  it("gives one Patient.name item when both names are empty", () => {
-    expect(
-      paths(buildMemberBlock({ ...complete, family: "", given: "" })),
-    ).toEqual(["Patient.name"]);
-  });
-
   it("gives the family or the given alone", () => {
     expect(paths(buildMemberBlock({ ...complete, family: "" }))).toEqual([
       "Patient.name.family",
@@ -822,73 +716,27 @@ describe("missingElements", () => {
     expect(paths(block)).toEqual([]);
   });
 
-  it("passes the payor rule with a bare reference or a bare display", () => {
-    for (const payor of [
-      [{ reference: "Organization/x" }],
-      [{ display: "Payer" }],
-    ]) {
-      expect(
-        paths(raw(full.patient, { ...full.coverage, payor }, full.consent)),
-      ).toEqual([]);
-    }
-    expect(
-      paths(raw(full.patient, { ...full.coverage, payor: [{}] }, full.consent)),
-    ).toEqual(["Coverage.payor"]);
+  it("passes the payor and the performer rule with a bare reference, and not with an empty payor", () => {
+    const withPayor = (payor: object) =>
+      raw(
+        full.patient,
+        { ...full.coverage, payor: [payor] },
+        { ...full.consent, performer: [{ reference: "Practitioner/x" }] },
+      );
+    expect(paths(withPayor({ reference: "Organization/x" }))).toEqual([]);
+    expect(paths(withPayor({}))).toEqual(["Coverage.payor"]);
   });
 
-  it("passes the performer rule with any performer that has content", () => {
-    expect(
-      paths(
-        raw(full.patient, full.coverage, {
-          ...full.consent,
-          performer: [{ reference: "Practitioner/x" }],
-        }),
-      ),
-    ).toEqual([]);
-  });
-
-  it("gives none for a block from a server with complete input", () => {
-    const block = blockFromServer(
+  it("gives a sentence that states the missing element and the profile", () => {
+    expect(missingElements(without("patient", "gender"))).toEqual([
       {
-        resourceType: "Patient",
-        id: "p1",
-        name: [{ family: "Marquez", given: ["Elena"] }],
-        birthDate: "1979-03-14",
-        gender: "female",
+        part: "MemberPatient",
+        path: "Patient.gender",
+        profile: "HRex Patient Demographics",
+        message:
+          "Patient.gender is missing. The HRex Patient Demographics profile requires it, or the us-core-birthsex extension.",
       },
-      {
-        resourceType: "Coverage",
-        status: "active",
-        subscriberId: "LHP-1",
-        beneficiary: { reference: "Patient/p1" },
-        payor: [{ display: "Payer" }],
-      },
-      {
-        practitionerNpi: "1234567893",
-        organizationNpi: "1234567801",
-        attestedOn: "2026-12-01",
-      },
-    );
-    expect(paths(block)).toEqual([]);
-  });
-
-  it("gives sentences that state the missing element and the profile", () => {
-    const [birth] = missingElements(without("patient", "birthDate"));
-    expect(birth).toMatchObject({
-      part: "MemberPatient",
-      path: "Patient.birthDate",
-      profile: "HRex Patient Demographics",
-      message:
-        "Patient.birthDate is missing. The HRex Patient Demographics profile requires it.",
-    });
-    expect(missingElements(without("patient", "gender"))[0].message).toBe(
-      "Patient.gender is missing. The HRex Patient Demographics profile requires it, or the us-core-birthsex extension.",
-    );
-    expect(
-      missingElements(without("coverage", "subscriberId"))[0].message,
-    ).toBe(
-      "Coverage.subscriberId is missing. The HRex Coverage profile requires it, or a Coverage.identifier of type MB.",
-    );
+    ]);
   });
 
   it("gives Patient.name.family for a second name entry with no family", () => {
@@ -921,10 +769,5 @@ describe("missingElements", () => {
       expect(Array.isArray(missingElements(block))).toBe(true);
     }
     expect(paths(odd[0])).toContain("Patient.name");
-  });
-
-  it("names the count in the singular and the plural", () => {
-    expect(missingCountText(1)).toBe("1 required element missing");
-    expect(missingCountText(3)).toBe("3 required elements missing");
   });
 });

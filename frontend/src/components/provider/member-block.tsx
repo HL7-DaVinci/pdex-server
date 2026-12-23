@@ -1,13 +1,19 @@
 import type { Coverage, Organization, Patient } from "fhir/r4";
-import { Braces } from "lucide-react";
-import { type ReactNode, useId, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  type ReactNode,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { toast } from "sonner";
 import { ClinicalTable } from "@/components/clinical-table";
+import { EditJsonButton } from "@/components/edit-json-button";
+import { Field } from "@/components/field";
 import { JsonEditorDialog } from "@/components/json-editor-dialog";
 import { QueryError } from "@/components/query-error";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
@@ -18,8 +24,9 @@ import {
 import { fhirFetch } from "@/hooks/use-fhir-api";
 import { useFhirServer } from "@/hooks/use-fhir-server";
 import { useMemberCoverages } from "@/hooks/use-member-api";
-import { usePagedSearch } from "@/hooks/use-paged-search";
+import { NAME_SORT, usePagedSearch } from "@/hooks/use-paged-search";
 import { formatPatientName } from "@/lib/clinical-formatters";
+import { referenceText } from "@/lib/group-format";
 import { isRelativeReference, referenceParts } from "@/lib/member-record";
 import {
   applyFields,
@@ -43,57 +50,28 @@ const GENDERS = ["male", "female", "other", "unknown"];
 const NO_GENDER = "__none__";
 const FULL_DATE = /^(\d{4}-\d{2}-\d{2})?$/;
 
-function Field({
-  label,
+function TextInput({
   value,
   onChange,
   type,
-  hint,
-  warning,
-  warningId,
-}: {
-  label: string;
+  ...field
+}: Omit<ComponentProps<typeof Field>, "children"> & {
   value: string;
   onChange: (value: string) => void;
   type?: "date";
-  hint?: string;
-  /** The sentence of a missing required element. It is a warning, not an error. */
-  warning?: string;
-  /** The id of a warning that another place shows, for a field that shares it. */
-  warningId?: string;
 }) {
-  const id = useId();
-  const hintId = `${id}-hint`;
-  const ownWarningId = `${id}-warning`;
-  const describedBy =
-    [hint && hintId, warning && ownWarningId, warningId]
-      .filter(Boolean)
-      .join(" ") || undefined;
   return (
-    <div className="space-y-1.5">
-      <Label htmlFor={id} className="text-xs text-muted-foreground">
-        {label}
-      </Label>
-      <Input
-        id={id}
-        className="h-9"
-        aria-describedby={describedBy}
-        // A partial date from the JSON editor stays visible as text
-        type={type === "date" && FULL_DATE.test(value) ? "date" : "text"}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-      />
-      {hint && (
-        <p id={hintId} className="font-mono text-[11px] text-muted-foreground">
-          {hint}
-        </p>
+    <Field {...field}>
+      {(control) => (
+        <Input
+          {...control}
+          // A partial date from the JSON editor stays visible as text
+          type={type === "date" && FULL_DATE.test(value) ? "date" : "text"}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
       )}
-      {warning && (
-        <p id={ownWarningId} className="text-xs text-warning-text">
-          {warning}
-        </p>
-      )}
-    </div>
+    </Field>
   );
 }
 
@@ -106,41 +84,29 @@ function GenderField({
   onChange: (value: string) => void;
   warning?: string;
 }) {
-  const id = useId();
-  const warningId = `${id}-warning`;
   const options =
     value && !GENDERS.includes(value) ? [...GENDERS, value] : GENDERS;
   return (
-    <div className="space-y-1.5">
-      <Label htmlFor={id} className="text-xs text-muted-foreground">
-        Gender
-      </Label>
-      <Select
-        value={value}
-        onValueChange={(next) => onChange(next === NO_GENDER ? "" : next)}
-      >
-        <SelectTrigger
-          id={id}
-          className="h-9 w-full"
-          aria-describedby={warning ? warningId : undefined}
+    <Field label="Gender" warning={warning}>
+      {(control) => (
+        <Select
+          value={value}
+          onValueChange={(next) => onChange(next === NO_GENDER ? "" : next)}
         >
-          <SelectValue placeholder="Not set" />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={NO_GENDER}>(none)</SelectItem>
-          {options.map((option) => (
-            <SelectItem key={option} value={option}>
-              {option}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      {warning && (
-        <p id={warningId} className="text-xs text-warning-text">
-          {warning}
-        </p>
+          <SelectTrigger {...control} className="w-full">
+            <SelectValue placeholder="Not set" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={NO_GENDER}>(none)</SelectItem>
+            {options.map((option) => (
+              <SelectItem key={option} value={option}>
+                {option}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       )}
-    </div>
+    </Field>
   );
 }
 
@@ -197,11 +163,10 @@ function PatientResults({
   params: Record<string, string>;
   onChoose: (patient: Patient) => void;
 }) {
-  const { records, isLoading, error } = usePagedSearch<Patient>(
-    "Patient",
-    params,
-    { meta: { handledErrors: "all" } },
-  );
+  const { records, isLoading, error } = usePagedSearch<Patient>("Patient", {
+    ...params,
+    ...NAME_SORT,
+  });
   if (error) return <QueryError error={error} />;
   if (isLoading) return null;
   if (records.length === 0) {
@@ -216,8 +181,7 @@ function PatientResults({
           <span className="text-muted-foreground">{patient.birthDate}</span>
           <Button
             variant="outline"
-            size="sm"
-            className="h-6 px-2 text-xs"
+            size="xs"
             aria-label={`Choose Patient/${patient.id}`}
             onClick={() => onChoose(patient)}
           >
@@ -236,7 +200,9 @@ function CoverageChoice({
   patient: Patient;
   onUse: (coverage: Coverage) => void;
 }) {
-  const { data, isLoading, error } = useMemberCoverages(patient.id ?? "");
+  const { data, isLoading, error } = useMemberCoverages(patient.id ?? "", {
+    handledErrors: "all",
+  });
   if (error) return <QueryError error={error} />;
   if (isLoading) return null;
   if (!data?.length) {
@@ -257,8 +223,7 @@ function CoverageChoice({
           </span>
           <Button
             variant="outline"
-            size="sm"
-            className="h-6 px-2 text-xs"
+            size="xs"
             aria-label={`Use Coverage/${coverage.id}`}
             onClick={() => onUse(coverage)}
           >
@@ -276,11 +241,7 @@ function BrowseResults({
   onUse: (patient: Patient, coverage: Coverage) => void;
 }) {
   const { records, included, total, isLoading, error } =
-    usePagedSearch<Coverage>(
-      "Coverage",
-      { _include: "Coverage:beneficiary" },
-      { meta: { handledErrors: "all" } },
-    );
+    usePagedSearch<Coverage>("Coverage", { _include: "Coverage:beneficiary" });
   if (error) return <QueryError error={error} />;
   if (isLoading) return null;
   if (records.length === 0) {
@@ -312,8 +273,7 @@ function BrowseResults({
                 patient && (
                   <Button
                     variant="outline"
-                    size="sm"
-                    className="h-6 px-2 text-xs"
+                    size="xs"
                     aria-label={`Use Coverage/${coverage.id}`}
                     onClick={() => onUse(patient, coverage)}
                   >
@@ -331,8 +291,7 @@ function BrowseResults({
                 <span className="font-mono text-xs">{patient.id}</span>
               ) : (
                 <span className="text-muted-foreground">
-                  {coverage.beneficiary?.reference ??
-                    coverage.beneficiary?.display ??
+                  {referenceText(coverage.beneficiary) ||
                     "No beneficiary reference"}
                 </span>
               );
@@ -387,7 +346,6 @@ function ServerPrefill({
   onFill: (block: MemberBlock) => void;
 }) {
   const { serverUrl } = useFhirServer();
-  const inputId = useId();
   const [text, setText] = useState("");
   const [params, setParams] = useState<Record<string, string>>();
   const [patient, setPatient] = useState<Patient>();
@@ -442,17 +400,16 @@ function ServerPrefill({
     >
       <div className="space-y-3">
         <div className="flex flex-wrap items-end gap-2">
-          <div className="space-y-1.5">
-            <Label htmlFor={inputId} className="text-xs text-muted-foreground">
-              Patient name or id
-            </Label>
-            <Input
-              id={inputId}
-              className="h-9 w-64"
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-            />
-          </div>
+          <Field label="Patient name or id">
+            {(control) => (
+              <Input
+                {...control}
+                className="w-64"
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+              />
+            )}
+          </Field>
           <Button
             variant="outline"
             size="sm"
@@ -546,7 +503,7 @@ export function MemberBlockEditor({
     type?: "date",
     warning?: string,
   ) => (
-    <Field
+    <TextInput
       label={label}
       type={type}
       warning={warning}
@@ -568,22 +525,15 @@ export function MemberBlockEditor({
   return (
     <div>
       <div className="flex flex-wrap items-center gap-3">
-        <h3 className="text-base font-semibold">{`MemberBundle ${index}`}</h3>
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-6 px-2 text-xs"
-          aria-label={`JSON of member ${index}`}
+        <h3>{`MemberBundle ${index}`}</h3>
+        <EditJsonButton
+          aria-label={`Edit JSON of member ${index}`}
           onClick={() => setEditing(true)}
-        >
-          <Braces aria-hidden className="size-3" />
-          JSON
-        </Button>
+        />
         {onRemove && (
           <Button
             variant="outline"
-            size="sm"
-            className="h-6 px-2 text-xs"
+            size="xs"
             aria-label={`Remove member ${index}`}
             onClick={onRemove}
           >
@@ -641,19 +591,19 @@ export function MemberBlockEditor({
         {/* One item that spans the grid, so the sentence stays under the payor fields and they start at the first column */}
         <div className="col-span-full space-y-1.5">
           <div className={FIELD_GRID}>
-            <Field
+            <TextInput
               label="Payor identifier system"
               warningId={payorWarning ? payorWarningId : undefined}
               value={payorIdentifier?.system ?? ""}
               onChange={(system) => setPayorIdentifier({ system })}
             />
-            <Field
+            <TextInput
               label="Payor identifier value"
               warningId={payorWarning ? payorWarningId : undefined}
               value={payorIdentifier?.value ?? ""}
               onChange={(value) => setPayorIdentifier({ value })}
             />
-            <Field
+            <TextInput
               label="Payor display"
               warningId={payorWarning ? payorWarningId : undefined}
               value={fields.payor.display ?? ""}
@@ -680,10 +630,9 @@ export function MemberBlockEditor({
           warnings.get("Consent.performer"),
         )}
         {text("organizationNpi", "Organization NPI")}
-        <Field
+        <TextInput
           label="Attested on"
           type="date"
-          hint="Consent.dateTime, provision.period.start"
           warning={warnings.get("Consent.dateTime")}
           value={fields.attestedOn}
           onChange={(attestedOn) => setField({ attestedOn })}
@@ -700,7 +649,7 @@ export function MemberBlockEditor({
               toast.error(
                 "The JSON needs patient, coverage and consent objects",
               );
-              return;
+              return false;
             }
             onChange(data);
             setEditing(false);

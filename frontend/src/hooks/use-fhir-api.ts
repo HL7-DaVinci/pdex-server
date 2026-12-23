@@ -2,10 +2,8 @@ import { type QueryMeta, queryOptions, useQuery } from "@tanstack/react-query";
 import type {
   Bundle,
   CapabilityStatement,
-  CapabilityStatementRestResource,
   FhirResource,
   OperationOutcome,
-  Parameters,
 } from "fhir/r4";
 import { useMemo } from "react";
 import {
@@ -28,8 +26,8 @@ export interface FhirError extends Error {
   retryAfter?: string;
 }
 
-/** The caller deals with these HTTP status codes (or with each error), so the common report does not show them. */
-export type RequestMeta = { handledErrors?: "all" | number[] };
+/** The caller deals with each error, so the common report does not show it. */
+export type RequestMeta = { handledErrors?: "all" };
 
 declare module "@tanstack/react-query" {
   interface Register {
@@ -230,24 +228,6 @@ export function useCapabilityStatement(serverUrl: string) {
   });
 }
 
-export function getResourceTypes(
-  capability: CapabilityStatement | undefined,
-): CapabilityStatementRestResource["type"][] {
-  if (!capability?.rest) {
-    return [];
-  }
-
-  const serverRest = capability.rest.find((r) => r.mode === "server");
-  if (!serverRest?.resource) {
-    return [];
-  }
-
-  return serverRest.resource
-    .map((r) => r.type)
-    .filter((type) => !!type)
-    .sort();
-}
-
 export function useServerStatus(serverUrl: string) {
   const query = useQuery({
     ...metadataQueryOptions(serverUrl),
@@ -257,38 +237,13 @@ export function useServerStatus(serverUrl: string) {
   return {
     ...query,
     isConnected: query.isSuccess,
-    isDisconnected: query.isError,
     latency: query.data?.latency,
   };
-}
-
-export function useResourceCounts(serverUrl: string, enabled: boolean) {
-  return useQuery({
-    queryKey: ["fhir", "resource-counts", serverUrl],
-    queryFn: async () => {
-      const counts: Record<string, number> = {};
-
-      const params = await fhirFetch<Parameters>(
-        `${serverUrl}/$get-resource-counts`,
-      );
-
-      for (const param of params.parameter || []) {
-        if (param.name && param.valueInteger !== undefined) {
-          counts[param.name] = param.valueInteger;
-        }
-      }
-      return counts;
-    },
-    staleTime: 60 * 1000,
-    retry: 0,
-    enabled: !!serverUrl && enabled,
-  });
 }
 
 export function getPaginationLinks(bundle: Bundle | undefined) {
   if (!bundle?.link) {
     return {
-      self: undefined,
       previous: undefined,
       next: undefined,
     };
@@ -298,7 +253,6 @@ export function getPaginationLinks(bundle: Bundle | undefined) {
     bundle.link?.find((l) => l.relation === relation)?.url;
 
   return {
-    self: findLink("self"),
     previous: findLink("previous") || findLink("prev"),
     next: findLink("next"),
   };

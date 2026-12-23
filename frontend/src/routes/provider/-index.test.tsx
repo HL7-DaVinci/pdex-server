@@ -492,7 +492,7 @@ describe("match page", () => {
     );
 
     expect(
-      await screen.findByRole("button", { name: /^Member 1: Okafor/ }),
+      await screen.findByRole("button", { name: /^Member 1: Tomas Okafor/ }),
     ).toBeVisible();
     expect(
       screen.getByRole("button", { name: /^Member 2: Added/ }),

@@ -251,17 +251,17 @@ describe("ManifestTable", () => {
     fireEvent.click(rawFileButton());
     const view = await screen.findByRole("region", { name: `Raw ${fileUrl}` });
     await waitFor(() => expect(view.textContent).toBe(fileText));
-    expect(screen.queryByText("Loading")).toBeNull();
+    expect(screen.queryByText("Loading...")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: `Raw ${otherUrl}` }));
     expect(screen.getByText(`GET ${otherUrl}`)).toBeInTheDocument();
     const otherView = screen.getByRole("region", { name: `Raw ${otherUrl}` });
     expect(otherView.textContent).toBe("");
-    expect(screen.getByText("Loading")).toBeInTheDocument();
+    expect(screen.getByText("Loading...")).toBeInTheDocument();
 
     release();
     await waitFor(() => expect(otherView.textContent).toBe(otherText));
-    expect(screen.queryByText("Loading")).toBeNull();
+    expect(screen.queryByText("Loading...")).toBeNull();
   });
 
   it("has no Raw manifest button without the status text", () => {

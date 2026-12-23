@@ -12,15 +12,12 @@
     "check": "biome check"
   },
   "dependencies": {
-    "@radix-ui/react-collapsible": "^1.2.1",
-    "@radix-ui/react-scroll-area": "^1.4.0",
     "@radix-ui/react-tabs": "^1.2.1",
     "@tailwindcss/vite": "^4.3.5",
     "@tanstack/react-devtools": "^0.10.14",
     "@tanstack/react-query": "^5.107.1",
     "@tanstack/react-router": "^1.170.46",
     "@tanstack/react-router-devtools": "^1.167.3",
-    "@tanstack/react-table": "^9.3.1",
     "@tanstack/router-plugin": "^1.169.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

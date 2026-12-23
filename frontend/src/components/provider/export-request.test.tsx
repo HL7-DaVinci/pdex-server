@@ -13,10 +13,16 @@ vi.mock("@/components/code-view", () => ({
 }));
 
 let editedJson: unknown = {};
+let saveAnswer: unknown;
 
 vi.mock("@/components/json-editor-dialog", () => ({
-  JsonEditorDialog: ({ onSave }: { onSave: (data: unknown) => void }) => (
-    <button type="button" onClick={() => onSave(editedJson)}>
+  JsonEditorDialog: ({ onSave }: { onSave: (data: unknown) => unknown }) => (
+    <button
+      type="button"
+      onClick={() => {
+        saveAnswer = onSave(editedJson);
+      }}
+    >
       save edit
     </button>
   ),
@@ -388,6 +394,7 @@ describe("ExportRequest", () => {
   it("does not take a JSON value that is not an object", () => {
     render(<Harness />);
     editJson([1]);
+    expect(saveAnswer).toBe(false);
     expect(
       screen.getByRole("radio", { name: "provider-snapshot" }),
     ).toBeChecked();
@@ -395,7 +402,7 @@ describe("ExportRequest", () => {
 
   it("lists the Patient members of the Group in a table", () => {
     render(<Harness members={[]} />);
-    expect(screen.getByText("No Patient member in this Group")).toBeVisible();
+    expect(screen.getByText("No Patient member in this Group.")).toBeVisible();
   });
 
   it("sends with Send, and disables Send only while a request is on its way", () => {

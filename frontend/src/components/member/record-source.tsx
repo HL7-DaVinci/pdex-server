@@ -1,5 +1,7 @@
 import type { Reference } from "fhir/r4";
 import { useState } from "react";
+import { NameAndReference } from "@/components/name-and-reference";
+import { Button } from "@/components/ui/button";
 import { useReferenceName } from "@/hooks/use-member-api";
 import { formatClinicalDate } from "@/lib/clinical-formatters";
 import type { RecordSource } from "@/lib/member-record";
@@ -7,16 +9,7 @@ import { ResourceRef } from "./fhir-details";
 
 export function ReferenceName({ reference }: { reference?: Reference }) {
   const name = useReferenceName(reference);
-  const text = reference?.reference;
-  return (
-    <>
-      {name}
-      {text && text !== name && " "}
-      {text && text !== name && (
-        <span className="font-mono text-xs text-muted-foreground">{text}</span>
-      )}
-    </>
-  );
+  return <NameAndReference name={name} reference={reference?.reference} />;
 }
 
 function SourceLine({ sources }: { sources: RecordSource[] }) {
@@ -62,14 +55,15 @@ export function RecordSourceCell({
     <div className="space-y-1">
       <div className="flex items-center gap-2">
         <SourceLine sources={sources} />
-        <button
+        <Button
           type="button"
-          className="text-xs text-primary hover:underline"
+          variant="link"
+          size="xs"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
         >
           All sources
-        </button>
+        </Button>
       </div>
       {open && (
         <ul className="space-y-0.5 text-xs text-muted-foreground">

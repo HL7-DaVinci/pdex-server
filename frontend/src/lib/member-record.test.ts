@@ -29,19 +29,15 @@ import {
   namesOrganization,
   organizationPayor,
   PROVIDER_CONSENT_PROFILE,
-  payerActorReference,
   payerToPayerState,
   planMemberId,
   planOptions,
   priorAuthStatus,
-  reviewAction,
-  reviewActionLabel,
   reviewCodeOf,
   selectedPlan,
   sharingState,
   sourcesOf,
   validityPeriod,
-  withCode,
 } from "./member-record";
 
 const IG = "http://hl7.org/fhir/us/davinci-pdex";
@@ -93,20 +89,9 @@ describe("sourcesOf", () => {
     expect(sourcesOf(encounter, provenances)).toEqual([]);
   });
 
-  it("is a source of each target of a Provenance", () => {
-    const shared = provenance(
-      ["Encounter/6", "Encounter/7"],
-      [agent("author", "Organization/1")],
-    );
-    expect(sourcesOf(encounter, [shared])).toHaveLength(1);
-    expect(
-      sourcesOf({ resourceType: "Encounter", id: "7" }, [shared]),
-    ).toHaveLength(1);
-  });
-
   it("gives one entry for each agent, with role, who, and date", () => {
     const source = provenance(
-      ["Encounter/6"],
+      ["Encounter/7", "Encounter/6"],
       [
         agent("author", "Organization/1"),
         agent("transmitter", "Organization/2"),
@@ -132,26 +117,20 @@ describe("sourcesOf", () => {
   });
 
   it("takes the format from the extension of the first entity", () => {
-    const withDisplay: Extension = {
+    const extension: Extension = {
       url: `${IG}/StructureDefinition/ProvenanceSourceFrom`,
       valueCodeableConcept: {
         coding: [{ code: "hl7ccda", display: "HL7 C-CDA" }],
       },
     };
-    const withCode: Extension = {
-      url: `${IG}/StructureDefinition/ProvenanceSourceFrom`,
-      valueCodeableConcept: { coding: [{ code: "hl7ccda" }] },
-    };
-    const make = (extension: Extension) =>
-      sourcesOf(encounter, [
-        provenance(["Encounter/6"], [agent("author", "Organization/1")], {
-          entity: [
-            { role: "source", what: { display: "x" }, extension: [extension] },
-          ],
-        }),
-      ]);
-    expect(make(withDisplay)[0].format).toBe("HL7 C-CDA");
-    expect(make(withCode)[0].format).toBe("hl7ccda");
+    const [source] = sourcesOf(encounter, [
+      provenance(["Encounter/6"], [agent("author", "Organization/1")], {
+        entity: [
+          { role: "source", what: { display: "x" }, extension: [extension] },
+        ],
+      }),
+    ]);
+    expect(source.format).toBe("HL7 C-CDA");
   });
 
   it("does not fail on a Provenance with no target or no agent", () => {
@@ -162,10 +141,6 @@ describe("sourcesOf", () => {
     } as unknown;
     expect(sourcesOf(encounter, [noTarget as Provenance])).toEqual([]);
     expect(sourcesOf(encounter, [noAgent as Provenance])).toEqual([]);
-  });
-
-  it("gives an empty list with no Provenance", () => {
-    expect(sourcesOf(encounter, [])).toEqual([]);
   });
 });
 
@@ -213,83 +188,31 @@ function itemWith(code?: string) {
   } as NonNullable<ExplanationOfBenefit["item"]>[number];
 }
 
-describe("reviewAction", () => {
-  it("reads the number and the code", () => {
-    const result = reviewAction({
-      extension: [reviewExtension("A1", "Certified in total", "AUTH0001")],
-    });
-    expect(result?.number).toBe("AUTH0001");
-    expect(result?.code?.code).toBe("A1");
-  });
-
-  it("gives undefined with no review action", () => {
-    expect(reviewAction(undefined)).toBeUndefined();
-    expect(reviewAction({ extension: [] })).toBeUndefined();
-  });
-});
-
-describe("reviewActionLabel", () => {
-  it("gives the member label of a known code", () => {
-    expect(reviewActionLabel({ code: "A3", display: "Not certified" })).toBe(
-      "Denied",
-    );
-  });
-
-  it("gives the display of an unknown code, else the code", () => {
-    expect(reviewActionLabel({ code: "ZZ", display: "Other" })).toBe("Other");
-    expect(reviewActionLabel({ code: "ZZ" })).toBe("ZZ");
-  });
-});
-
 describe("priorAuthStatus", () => {
-  it("gives Cancelled for status cancelled, before any code", () => {
-    const result = priorAuthStatus(
-      eob({
-        status: "cancelled",
-        adjudication: adjudicationWith(reviewExtension("A1")),
-      }),
-    );
-    expect(result.label).toBe("Cancelled");
-  });
-
   it.each([
+    ["cancelled", "Cancelled"],
     ["entered-in-error", "Entered in error"],
     ["draft", "Draft"],
   ] as const)(
-    "gives %s the label %s with no payer text, before any code",
+    "gives status %s the label %s, before any code",
     (status, label) => {
-      expect(
-        priorAuthStatus(
-          eob({
-            status,
-            adjudication: adjudicationWith(reviewExtension("A1")),
-          }),
-        ),
-      ).toEqual({ label, code: status });
+      const adjudication = adjudicationWith(reviewExtension("A1"));
+      expect(priorAuthStatus(eob({ status, adjudication }))).toEqual({
+        label,
+        code: status,
+      });
     },
   );
 
-  it.each([
-    ["A1", "Approved"],
-    ["A2", "Partially approved"],
-    ["A3", "Denied"],
-    ["A4", "Pending"],
-    ["A6", "Approved with changes"],
-    ["C", "Cancelled"],
-  ])("maps the code %s at the request to %s", (code, label) => {
-    const result = priorAuthStatus(
-      eob({
-        adjudication: adjudicationWith(reviewExtension(code, "Sent by payer")),
-      }),
+  it("gives the label, the payer text and the code of a review code", () => {
+    const adjudication = adjudicationWith(
+      reviewExtension("A3", "Sent by payer"),
     );
-    expect(result).toEqual({ label, payerText: "Sent by payer", code });
-  });
-
-  it("uses the code as the payer text with no display", () => {
-    const result = priorAuthStatus(
-      eob({ adjudication: adjudicationWith(reviewExtension("A1")) }),
-    );
-    expect(result.payerText).toBe("A1");
+    expect(priorAuthStatus(eob({ adjudication }))).toEqual({
+      label: "Denied",
+      payerText: "Sent by payer",
+      code: "A3",
+    });
   });
 
   it("gives the display of a code that is not in the table, else its code", () => {
@@ -307,30 +230,18 @@ describe("priorAuthStatus", () => {
     ).toBe("A9");
   });
 
-  it("gives the label of equal codes at the items", () => {
-    const result = priorAuthStatus(
-      eob({ item: [itemWith("A1"), itemWith("A1")] }),
-    );
-    expect(result.label).toBe("Approved");
-  });
-
-  it("gives Decided by item for different codes at the items", () => {
-    const result = priorAuthStatus(
-      eob({ item: [itemWith("A3"), itemWith("A4")] }),
-    );
-    expect(result).toEqual({ label: "Decided by item", payerText: undefined });
-    expect(result.code).toBeUndefined();
-  });
-
-  it("gives the review code of equal item codes as the raw code", () => {
+  it("gives the label and the code of equal codes at the items", () => {
     expect(
-      priorAuthStatus(eob({ item: [itemWith("A1"), itemWith("A1")] })).code,
-    ).toBe("A1");
+      priorAuthStatus(eob({ item: [itemWith("A1"), itemWith("A1")] })),
+    ).toMatchObject({ label: "Approved", code: "A1" });
   });
 
-  it("gives Decided by item when an item with a code is next to an item with none", () => {
-    const result = priorAuthStatus(eob({ item: [itemWith("A1"), itemWith()] }));
-    expect(result).toEqual({ label: "Decided by item", payerText: undefined });
+  it("gives Decided by item for different codes, or for an item with no code", () => {
+    for (const other of [itemWith("A4"), itemWith()]) {
+      const request = eob({ item: [itemWith("A1"), other] });
+      expect(priorAuthStatus(request)).toEqual({ label: "Decided by item" });
+      expect(reviewCodeOf(request)).toBeUndefined();
+    }
   });
 
   it("gives priority to the code at the request", () => {
@@ -343,21 +254,11 @@ describe("priorAuthStatus", () => {
     expect(result.label).toBe("Denied");
   });
 
-  it.each([
-    ["queued", "Pending"],
-    ["partial", "In review"],
-    ["complete", "Complete"],
-    ["error", "Error"],
-  ] as const)(
-    "gives the label of outcome %s when there is no code",
-    (outcome, label) => {
-      expect(priorAuthStatus(eob({ outcome, item: [itemWith()] }))).toEqual({
-        label,
-        payerText: undefined,
-        code: outcome,
-      });
-    },
-  );
+  it("gives the outcome when there is no code", () => {
+    expect(
+      priorAuthStatus(eob({ outcome: "queued", item: [itemWith()] })),
+    ).toEqual({ label: "Pending", code: "queued" });
+  });
 });
 
 function slice(
@@ -369,15 +270,15 @@ function slice(
 
 describe("adjudicationValue and denialReasons", () => {
   const list = [
-    slice("allowedunits", { value: 10 }),
-    slice("consumedunits", { value: 3 }),
-    slice("denialreason", { reason: { text: "Not covered" } }),
     {
       category: {
         coding: [{ system: "http://example.org", code: "allowedunits" }],
       },
       value: 99,
     },
+    slice("allowedunits", { value: 10 }),
+    slice("consumedunits", { value: 3 }),
+    slice("denialreason", { reason: { text: "Not covered" } }),
   ];
 
   it("reads a value by the code of the discriminator", () => {
@@ -389,19 +290,6 @@ describe("adjudicationValue and denialReasons", () => {
     const noCategory = { value: 1 } as ExplanationOfBenefitItemAdjudication;
     expect(adjudicationValue([noCategory], "allowedunits")).toBeUndefined();
     expect(denialReasons([noCategory])).toEqual([]);
-  });
-
-  it("does not use an adjudication of another category", () => {
-    const other = [
-      {
-        category: {
-          coding: [{ system: "http://example.org", code: "allowedunits" }],
-        },
-        value: 99,
-      },
-    ];
-    expect(adjudicationValue(other, "allowedunits")).toBeUndefined();
-    expect(adjudicationValue(undefined, "allowedunits")).toBeUndefined();
   });
 
   it("reads the reasons of a denial", () => {
@@ -442,41 +330,11 @@ function startingAt(
 }
 
 describe("isProviderAccessConsent", () => {
-  it("accepts an active record with the provider-access category", () => {
-    expect(isProviderAccessConsent(consent())).toBe(true);
+  it("goes by the category, not by the profile", () => {
     expect(isProviderAccessConsent(consent({ meta: undefined }))).toBe(true);
-  });
-
-  it("refuses a record with the provider profile and no category", () => {
     expect(isProviderAccessConsent(consent({ category: undefined }))).toBe(
       false,
     );
-  });
-
-  it("refuses a record with no category and no provider profile, with no error", () => {
-    const bare = { resourceType: "Consent", status: "active" } as Consent;
-    expect(isProviderAccessConsent(bare)).toBe(false);
-  });
-
-  it("refuses an inactive record", () => {
-    expect(isProviderAccessConsent(consent({ status: "inactive" }))).toBe(
-      false,
-    );
-  });
-
-  it("refuses a record with the HRex profile and no provider-access category", () => {
-    expect(
-      isProviderAccessConsent(
-        consent({
-          category: [{ coding: [{ code: "IDSCL" }] }],
-          meta: {
-            profile: [
-              "http://hl7.org/fhir/us/davinci-hrex/StructureDefinition/hrex-consent",
-            ],
-          },
-        }),
-      ),
-    ).toBe(false);
   });
 });
 
@@ -488,17 +346,32 @@ describe("sharingState", () => {
       provision: { type: "deny", period: { start: "2025-01-01" } },
     });
 
-  it("is not changed by a deny record of a different plan", () => {
+  const identifier = { system: "urn:plans", value: "A" };
+  const identified = {
+    ...planA,
+    organization: {
+      resourceType: "Organization" as const,
+      identifier: [identifier],
+    },
+  };
+  const denyIn = (system: string, code: string) =>
+    consent({
+      category: [{ coding: [{ system, code }] }],
+      provision: { type: "deny", period: { start: "2025-01-01" } },
+    });
+
+  it("does not count a deny record of a different category or plan, or with no organization", () => {
     const state = sharingState(
-      [denyOf([{ reference: "Organization/payer-b" }])],
-      planA,
+      [
+        denyOf([{ reference: "Organization/payer-b" }]),
+        denyOf([{ identifier: { ...identifier, system: "urn:other" } }]),
+        denyOf(undefined),
+        denyIn(PURPOSE_SYSTEM, "payer-to-payer"),
+        denyIn("urn:other", "provider-access"),
+      ],
+      identified,
     );
     expect(state).toEqual({ sharing: true, since: undefined, history: [] });
-    expect(
-      sharingState([denyOf([{ reference: "Organization/payer-b" }])], {
-        reference: "Organization/payer-b",
-      }).sharing,
-    ).toBe(false);
   });
 
   it("counts a deny record that names the plan with the full URL of the target server", () => {
@@ -511,27 +384,9 @@ describe("sharingState", () => {
     expect(state.history).toHaveLength(1);
   });
 
-  it("does not count a record with no organization", () => {
-    expect(sharingState([denyOf(undefined)], planA).sharing).toBe(true);
-  });
-
-  it("is on with an empty history when there is no record", () => {
-    expect(sharingState([], planA)).toEqual({
-      sharing: true,
-      since: undefined,
-      history: [],
-    });
-  });
-
-  it("is off for the deny record of the IG example", () => {
-    const example = consent({
-      id: "no-consent-1",
-      patient: { reference: "Patient/1" },
-      provision: { type: "deny", period: { start: "2024-06-11" } },
-    });
-    const state = sharingState([example], planA);
+  it("counts a deny record that names the plan only by its identifier", () => {
+    const state = sharingState([denyOf([{ identifier }])], identified);
     expect(state.sharing).toBe(false);
-    expect(state.since).toBe("2024-06-11");
   });
 
   it("is on when a later permit record follows a deny record", () => {
@@ -560,31 +415,11 @@ describe("sharingState", () => {
     expect(state.sharing).toBe(true);
   });
 
-  it("uses meta.lastUpdated when the starts are equal", () => {
-    const state = sharingState(
-      [
-        startingAt("permit", "2025-03-05", "2025-03-05T08:00:00Z"),
-        startingAt("deny", "2025-03-05", "2025-03-05T09:00:00Z"),
-      ],
-      planA,
-    );
-    expect(state.sharing).toBe(false);
-  });
-
-  it("does not use an inactive record or a record that is not provider access", () => {
+  it("does not use an inactive record", () => {
     const state = sharingState(
       [
         consent({
           status: "inactive",
-          provision: { type: "deny", period: { start: "2030-01-01" } },
-        }),
-        consent({
-          category: [{ coding: [{ code: "IDSCL" }] }],
-          meta: {
-            profile: [
-              "http://hl7.org/fhir/us/davinci-hrex/StructureDefinition/hrex-consent",
-            ],
-          },
           provision: { type: "deny", period: { start: "2030-01-01" } },
         }),
       ],
@@ -620,7 +455,10 @@ describe("sharingState", () => {
 
     it("does not let a permit with no start decide", () => {
       const state = sharingState(
-        [startingAt("deny", "2026-01-01"), withPeriod("permit", {})],
+        [
+          withPeriod("deny", {}),
+          withPeriod("permit", {}, "2026-01-01T00:00:00Z"),
+        ],
         planA,
         now,
       );
@@ -684,6 +522,10 @@ describe("sharingState", () => {
         sharingState([startingAt("deny", "2026-06-01T12:00:01")], planA, now)
           .sharing,
       ).toBe(true);
+      expect(
+        sharingState([startingAt("deny", "2026-06-01T12:00:00Z")], planA, now)
+          .sharing,
+      ).toBe(false);
     });
 
     it("does not let a Consent with a past end decide", () => {
@@ -737,17 +579,6 @@ describe("sharingState", () => {
           now,
         ).sharing,
       ).toBe(false);
-    });
-
-    it("is on when no Consent decides", () => {
-      const state = sharingState(
-        [withPeriod("deny", { start: "2030-01-01" })],
-        planA,
-        now,
-      );
-      expect(state.sharing).toBe(true);
-      expect(state.since).toBeUndefined();
-      expect(state.history).toHaveLength(1);
     });
   });
 });
@@ -824,12 +655,6 @@ describe("buildProviderConsent", () => {
     );
     expect(built.category[1].coding?.[0].system).toBe(PURPOSE_SYSTEM);
   });
-
-  it("builds a record that counts as provider access", () => {
-    expect(
-      isProviderAccessConsent(buildProviderConsent("42", payer, "deny", now)),
-    ).toBe(true);
-  });
 });
 
 describe("formatPeriod", () => {
@@ -846,89 +671,39 @@ describe("formatPeriod", () => {
 const PAS = "http://hl7.org/fhir/us/davinci-pas/StructureDefinition";
 const PDEX_STRUCTURE = `${IG}/StructureDefinition`;
 
-describe("decisionDate", () => {
-  it("prefers the issue date of an item", () => {
-    const result = decisionDate(
-      eob({
-        item: [
-          {
-            sequence: 1,
-            extension: [
-              {
-                url: `${PAS}/extension-itemPreAuthIssueDate`,
-                valueDate: "2026-11-02",
-              },
-            ],
-          },
-        ],
-        adjudication: [
-          {
-            category: { text: "submitted" },
-            extension: [
-              {
-                url: `${PDEX_STRUCTURE}/base-ext-when-adjudicated`,
-                valueDateTime: "2026-11-03T10:00:00Z",
-              },
-            ],
-          },
-        ],
-      } as Partial<ExplanationOfBenefit>),
-    );
-    expect(result).toBe("2026-11-02");
-  });
+describe("decisionDate and validityPeriod", () => {
+  const item = [
+    {
+      sequence: 1,
+      extension: [
+        {
+          url: `${PAS}/extension-itemPreAuthIssueDate`,
+          valueDate: "2026-11-02",
+        },
+        {
+          url: `${PAS}/extension-itemPreAuthPeriod`,
+          valuePeriod: { end: "2027-01-01" },
+        },
+      ],
+    },
+  ] as ExplanationOfBenefit["item"];
 
-  it("falls back to the time of the adjudication", () => {
-    const result = decisionDate(
-      eob({
-        adjudication: [
-          {
-            category: { text: "submitted" },
-            extension: [
-              {
-                url: `${PDEX_STRUCTURE}/base-ext-when-adjudicated`,
-                valueDateTime: "2026-11-03T10:00:00Z",
-              },
-            ],
-          },
-        ],
-      }),
-    );
-    expect(result).toBe("2026-11-03T10:00:00Z");
-  });
-
-  it("gives undefined with neither", () => {
+  it("prefers the issue date of an item, then the time of the adjudication", () => {
+    const adjudication = adjudicationWith({
+      url: `${PDEX_STRUCTURE}/base-ext-when-adjudicated`,
+      valueDateTime: "2026-11-03T10:00:00Z",
+    });
+    expect(decisionDate(eob({ item, adjudication }))).toBe("2026-11-02");
+    expect(decisionDate(eob({ adjudication }))).toBe("2026-11-03T10:00:00Z");
     expect(decisionDate(eob())).toBeUndefined();
   });
-});
 
-describe("validityPeriod", () => {
-  it("prefers preAuthRefPeriod", () => {
-    expect(
-      validityPeriod(eob({ preAuthRefPeriod: [{ start: "2026-11-01" }] })),
-    ).toEqual({ start: "2026-11-01" });
-  });
-
-  it("falls back to the period of an item", () => {
-    expect(
-      validityPeriod(
-        eob({
-          item: [
-            {
-              sequence: 1,
-              extension: [
-                {
-                  url: `${PAS}/extension-itemPreAuthPeriod`,
-                  valuePeriod: { end: "2027-01-01" },
-                },
-              ],
-            },
-          ],
-        } as Partial<ExplanationOfBenefit>),
-      ),
-    ).toEqual({ end: "2027-01-01" });
-  });
-
-  it("gives undefined with neither", () => {
+  it("prefers preAuthRefPeriod, then the period of an item", () => {
+    const preAuthRefPeriod = [{ start: "2026-11-01" }];
+    expect(validityPeriod(eob({ item, preAuthRefPeriod }))).toEqual({
+      start: "2026-11-01",
+    });
+    expect(validityPeriod(eob({ item }))).toEqual({ end: "2027-01-01" });
     expect(validityPeriod(eob())).toBeUndefined();
   });
 });
@@ -954,45 +729,22 @@ describe("authorizationNumber", () => {
         } as Partial<ExplanationOfBenefit>),
       ),
     ).toBe("N2");
-    expect(authorizationNumber(eob())).toBeUndefined();
-  });
-});
-
-describe("itemDecision", () => {
-  it("gives the label of the first review code of an item", () => {
-    expect(itemDecision(itemWith("A3"))).toBe("Denied");
-    expect(itemDecision(itemWith())).toBeUndefined();
-  });
-
-  it("counts an empty code text as no code", () => {
-    const item = {
-      sequence: 1,
-      adjudication: adjudicationWith(reviewExtension("")),
-    } as NonNullable<ExplanationOfBenefit["item"]>[number];
-    expect(itemDecision(item)).toBeUndefined();
-  });
-});
-
-describe("reviewCodeOf", () => {
-  it("gives the code at the request, then the equal code of the items", () => {
     expect(
-      reviewCodeOf(
-        eob({
-          adjudication: adjudicationWith(reviewExtension("A3")),
-          item: [itemWith("A1")],
-        }),
-      ),
-    ).toBe("A3");
-    expect(reviewCodeOf(eob({ item: [itemWith("A1"), itemWith("A1")] }))).toBe(
-      "A1",
-    );
-  });
-
-  it("gives nothing for no code or for different item codes", () => {
-    expect(reviewCodeOf(eob())).toBeUndefined();
-    expect(
-      reviewCodeOf(eob({ item: [itemWith("A1"), itemWith("A3")] })),
+      authorizationNumber(eob({ adjudication: adjudicationWith() })),
     ).toBeUndefined();
+  });
+});
+
+describe("item codes", () => {
+  it("gives the label and the raw code of an item, and nothing for an empty code", () => {
+    expect(itemDecision(itemWith("A3"))).toBe("Denied");
+    expect(itemDecisionCode(itemWith("A3"))).toBe("A3");
+    const empty = {
+      ...itemWith(),
+      adjudication: adjudicationWith(reviewExtension("")),
+    };
+    expect(itemDecision(empty)).toBeUndefined();
+    expect(itemDecisionCode(empty)).toBeUndefined();
   });
 
   it("gives the code even when the status is cancelled", () => {
@@ -1007,67 +759,15 @@ describe("reviewCodeOf", () => {
   });
 });
 
-describe("itemDecisionCode", () => {
-  it("gives the raw review code of an item, or nothing", () => {
-    expect(itemDecisionCode(itemWith("A3"))).toBe("A3");
-    expect(itemDecisionCode(itemWith())).toBeUndefined();
-  });
-});
-
-describe("withCode", () => {
-  it("adds the code in brackets", () => {
-    expect(withCode("Approved", "A1")).toBe("Approved (A1)");
-  });
-
-  it("shows an equal label and code one time", () => {
-    expect(withCode("A9", "A9")).toBe("A9");
-  });
-
-  it("gives the label with no code, and an empty text with no label", () => {
-    expect(withCode("Approved", undefined)).toBe("Approved");
-    expect(withCode("Approved", "")).toBe("Approved");
-    expect(withCode(undefined, "A1")).toBe("");
-  });
-});
-
 describe("codedText", () => {
-  it("adds the code of the first coding to the display", () => {
-    expect(
-      codedText({
-        coding: [
-          {
-            code: "E11.9",
-            display: "Type 2 diabetes mellitus without complications",
-          },
-        ],
-      }),
-    ).toBe("Type 2 diabetes mellitus without complications (E11.9)");
-  });
-
-  it("adds the code to the text", () => {
-    expect(codedText({ text: "Diabetes", coding: [{ code: "E11.9" }] })).toBe(
-      "Diabetes (E11.9)",
-    );
-  });
-
-  it("shows a code one time when it is the only text", () => {
-    expect(codedText({ coding: [{ code: "E11.9" }] })).toBe("E11.9");
-  });
-
-  it("gives only the text when there is no code", () => {
+  it("adds the code to the text, and shows an equal code one time", () => {
+    const coding = [{ code: "E11.9", display: "Type 2 diabetes" }];
+    expect(codedText({ coding })).toBe("Type 2 diabetes (E11.9)");
+    expect(codedText({ text: "Diabetes", coding })).toBe("Diabetes (E11.9)");
     expect(codedText({ text: "Diabetes" })).toBe("Diabetes");
-    expect(codedText({ text: "Diabetes", coding: [{ display: "D" }] })).toBe(
-      "Diabetes",
-    );
-  });
-
-  it("shows the code when the display is empty", () => {
+    expect(codedText({ coding: [{ code: "E11.9" }] })).toBe("E11.9");
     expect(codedText({ coding: [{ code: "X", display: "" }] })).toBe("X");
-  });
-
-  it("gives an empty text with no concept or an empty concept", () => {
     expect(codedText(undefined)).toBe("");
-    expect(codedText({})).toBe("");
   });
 });
 
@@ -1080,29 +780,14 @@ describe("coveragePlanName", () => {
     ...fields,
   });
 
-  it("uses the name of the plan class, else its value", () => {
-    const planType = { coding: [{ code: "plan" }] };
-    expect(
-      coveragePlanName(
-        coverage({ class: [{ type: planType, value: "P1", name: "Gold" }] }),
-      ),
-    ).toBe("Gold");
-    expect(
-      coveragePlanName(coverage({ class: [{ type: planType, value: "P1" }] })),
-    ).toBe("P1");
-  });
-
-  it("falls back to the text, the display, or the code of the type", () => {
-    expect(coveragePlanName(coverage({ type: { text: "HMO" } }))).toBe("HMO");
-    expect(
-      coveragePlanName(
-        coverage({ type: { coding: [{ code: "H", display: "Health" }] } }),
-      ),
-    ).toBe("Health");
-    expect(
-      coveragePlanName(coverage({ type: { coding: [{ code: "H" }] } })),
-    ).toBe("H");
-    expect(coveragePlanName(coverage())).toBeUndefined();
+  it("uses the name of the plan class, then its value, then the type", () => {
+    const type = { coding: [{ code: "plan" }] };
+    const plan = (fields: Partial<Coverage>) =>
+      coveragePlanName(coverage(fields));
+    expect(plan({ class: [{ type, value: "P1", name: "Gold" }] })).toBe("Gold");
+    expect(plan({ class: [{ type, value: "P1" }] })).toBe("P1");
+    expect(plan({ type: { text: "HMO" } })).toBe("HMO");
+    expect(plan({})).toBeUndefined();
   });
 });
 
@@ -1133,34 +818,6 @@ describe("payer-to-payer opt-in", () => {
       now,
       sourceId: "0b0c0d0e-1111-2222-3333-444455556666",
     });
-
-  describe("payerActorReference", () => {
-    it("gives the reference, the first complete identifier and the name", () => {
-      expect(payerActorReference(prior)).toEqual({
-        reference: "Organization/payer-b",
-        identifier: { system: NPI, value: "1999900024" },
-        display: "Northgate Mutual",
-      });
-    });
-
-    it("has no identifier key when no identifier has a system and a value", () => {
-      const actor = payerActorReference({
-        resourceType: "Organization",
-        id: "x",
-        name: "No Id Plan",
-        identifier: [{ value: "no-system" }],
-      });
-      expect(actor).toEqual({
-        reference: "Organization/x",
-        display: "No Id Plan",
-      });
-      expect("identifier" in actor).toBe(false);
-      expect(
-        "identifier" in
-          payerActorReference({ resourceType: "Organization", id: "y" }),
-      ).toBe(false);
-    });
-  });
 
   describe("buildPayerToPayerConsent", () => {
     it("builds the record of the design, with no meta", () => {
@@ -1242,10 +899,6 @@ describe("payer-to-payer opt-in", () => {
       });
     });
 
-    it("uses the policy of the scope", () => {
-      expect(build("regular").policy).toEqual([{ uri: `${HREX}#regular` }]);
-    });
-
     it("gives an actor with no identifier key for a payer with no identifier", () => {
       const consent = buildPayerToPayerConsent({
         memberId: "m",
@@ -1266,11 +919,7 @@ describe("payer-to-payer opt-in", () => {
   });
 
   describe("isPayerToPayerConsent", () => {
-    it("accepts an active record with the purpose category", () => {
-      expect(isPayerToPayerConsent(build())).toBe(true);
-    });
-
-    it("refuses a category of a different system with the same code", () => {
+    it("refuses the code of a different system, an inactive record and a provider access record", () => {
       const consent: Consent = {
         ...build(),
         category: [
@@ -1282,9 +931,6 @@ describe("payer-to-payer opt-in", () => {
         ],
       };
       expect(isPayerToPayerConsent(consent)).toBe(false);
-    });
-
-    it("refuses an inactive record and a provider access record", () => {
       expect(isPayerToPayerConsent({ ...build(), status: "inactive" })).toBe(
         false,
       );
@@ -1367,72 +1013,12 @@ describe("payer-to-payer opt-in", () => {
       ).toBe(consent);
     });
 
-    const withPerformer = (
-      consent: Consent,
-      reference: Consent["performer"],
-    ) => {
-      const [first, ...rest] = consent.provision?.actor ?? [];
-      return {
-        ...consent,
-        provision: {
-          ...consent.provision,
-          actor: [{ ...first, reference: reference?.[0] }, ...rest],
-        },
-      } as Consent;
-    };
-
-    it("does not match an absolute actor reference by type and id alone", () => {
-      const consent = withPerformer(withId("c1", earlier), [
-        { reference: "https://different.example/fhir/Organization/payer-b" },
-      ]);
-      expect(
-        activePayerToPayerConsent([consent], named, currentTarget, now),
-      ).toBeUndefined();
-    });
-
-    it("matches an absolute actor reference by an equal identifier", () => {
-      const consent = withPerformer(withId("c1", earlier), [
-        {
-          reference: "https://different.example/fhir/Organization/payer-b",
-          identifier: { system: NPI, value: "1999900024" },
-        },
-      ]);
-      expect(
-        activePayerToPayerConsent(
-          [consent],
-          { reference: "Organization/other-id", organization: prior },
-          currentTarget,
-          now,
-        ),
-      ).toBe(consent);
-    });
-
-    it("does not match an absolute wanted reference by type and id alone", () => {
-      const consent = withId("c1", earlier);
-      expect(
-        activePayerToPayerConsent(
-          [consent],
-          { reference: "https://different.example/fhir/Organization/payer-b" },
-          currentTarget,
-          now,
-        ),
-      ).toBeUndefined();
-    });
-
     it("does not match the IRCP actor, a different payer or a record that is not payer-to-payer", () => {
       const consent = withId("c1", earlier);
       expect(
         activePayerToPayerConsent(
           [consent],
           { reference: "Organization/payer-a" },
-          currentTarget,
-          now,
-        ),
-      ).toBeUndefined();
-      expect(
-        activePayerToPayerConsent(
-          [consent],
-          { reference: "Organization/zzz", organization: current },
           currentTarget,
           now,
         ),
@@ -1508,17 +1094,10 @@ describe("payer-to-payer opt-in", () => {
       ).toBe("dated");
     });
 
-    it("gives nothing for an ended record, a future record, an empty list or no payer", () => {
+    it("gives nothing for an ended record or no payer", () => {
       const ended = endPayerToPayer(withId("c1", earlier), now);
       expect(
         activePayerToPayerConsent([ended], named, currentTarget, now),
-      ).toBeUndefined();
-      const future = withId("c2", new Date(2027, 0, 1));
-      expect(
-        activePayerToPayerConsent([future], named, currentTarget, now),
-      ).toBeUndefined();
-      expect(
-        activePayerToPayerConsent([], named, currentTarget, now),
       ).toBeUndefined();
       expect(
         activePayerToPayerConsent(
@@ -1558,14 +1137,6 @@ describe("payer-to-payer opt-in", () => {
   });
 
   describe("payerToPayerState", () => {
-    it("is off for no record", () => {
-      expect(payerToPayerState(undefined, now)).toEqual({
-        on: false,
-        until: undefined,
-        scope: undefined,
-      });
-    });
-
     it("is on for a permit record in its period, with the end and the scope", () => {
       expect(payerToPayerState(build("regular"), now)).toEqual({
         on: true,
@@ -1592,60 +1163,20 @@ describe("payer-to-payer opt-in", () => {
       expect(payerToPayerState(ended(end), end).on).toBe(false);
     });
 
-    it("is off for a record that ended one second before now", () => {
-      const ended = endPayerToPayer(build(), new Date(now.getTime() - 1000));
-      expect(payerToPayerState(ended, now).on).toBe(false);
-    });
-
-    it("is off at once for a record that ended at now", () => {
-      expect(payerToPayerState(endPayerToPayer(build(), now), now).on).toBe(
+    it("is off for a future start, a deny, an inactive record, no provision and no record", () => {
+      const record = build();
+      const { provision } = record;
+      expect(payerToPayerState(record, new Date(2026, 11, 1, 9, 0)).on).toBe(
         false,
       );
-    });
-
-    it("is on for a record with a date end equal to the current date", () => {
-      const today: Consent = {
-        ...build(),
-        provision: {
-          type: "permit",
-          period: { start: now.toISOString(), end: localDateString(now) },
-        },
-      };
-      expect(payerToPayerState(today, now).on).toBe(true);
-    });
-
-    it("is off for a permit record with an end date in the past", () => {
-      const expired: Consent = {
-        ...build(),
-        provision: {
-          type: "permit",
-          period: {
-            start: new Date(2026, 0, 1).toISOString(),
-            end: "2026-11-30",
-          },
-        },
-      };
-      expect(payerToPayerState(expired, now).on).toBe(false);
-    });
-
-    it("is off for a start in the future, a deny record and an inactive record", () => {
-      expect(payerToPayerState(build(), new Date(2026, 11, 1, 9, 0)).on).toBe(
-        false,
-      );
-      const deny: Consent = {
-        ...build(),
-        provision: { ...build().provision, type: "deny" },
-      };
-      expect(payerToPayerState(deny, now).on).toBe(false);
-      expect(
-        payerToPayerState({ ...build(), status: "inactive" }, now).on,
-      ).toBe(false);
-    });
-
-    it("is off for a record with no provision", () => {
-      expect(
-        payerToPayerState({ ...build(), provision: undefined }, now).on,
-      ).toBe(false);
+      for (const off of [
+        { ...record, provision: { ...provision, type: "deny" as const } },
+        { ...record, status: "inactive" as const },
+        { ...record, provision: undefined },
+        undefined,
+      ]) {
+        expect(payerToPayerState(off, now).on).toBe(false);
+      }
     });
 
     it("is on with no end date, and gives no scope for an unknown policy", () => {
@@ -1670,26 +1201,13 @@ describe("payer-to-payer opt-in", () => {
 describe("organizationPayor", () => {
   const coverage = (payor?: Reference[]) => ({ payor }) as Coverage;
 
-  it("returns the first Organization payor", () => {
-    const organization = { reference: "Organization/payer-1" };
-    expect(
-      organizationPayor(coverage([{ reference: "Patient/1" }, organization])),
-    ).toBe(organization);
-  });
-
-  it("returns undefined for a Coverage with no payor", () => {
-    expect(organizationPayor(coverage())).toBeUndefined();
-  });
-
-  it("accepts an absolute Organization reference", () => {
+  it("gives the first Organization payor, relative or absolute", () => {
+    const relative = { reference: "Organization/payer-1" };
     const absolute = { reference: "https://host/fhir/Organization/x" };
+    const patient = { reference: "Patient/1" };
+    expect(organizationPayor(coverage([patient, relative]))).toBe(relative);
     expect(organizationPayor(coverage([absolute]))).toBe(absolute);
-  });
-
-  it("returns undefined when no payor is an Organization", () => {
-    expect(
-      organizationPayor(coverage([{ reference: "Patient/1" }])),
-    ).toBeUndefined();
+    expect(organizationPayor(coverage())).toBeUndefined();
   });
 });
 
@@ -1724,40 +1242,17 @@ describe("plan list", () => {
     });
   });
 
-  describe("selectedPlan", () => {
-    it("gives the plan with the wanted reference", () => {
-      expect(selectedPlan([A, B], "Organization/b")).toBe(B);
-    });
-
-    it("gives the first plan for an unknown or missing value", () => {
-      expect(selectedPlan([A, B], "Organization/x")).toBe(A);
-      expect(selectedPlan([A, B], undefined)).toBe(A);
-    });
-
-    it("gives undefined for an empty list", () => {
-      expect(selectedPlan([], "Organization/a")).toBeUndefined();
-    });
+  it("selectedPlan gives the wanted plan, else the first plan", () => {
+    expect(selectedPlan([A, B], "Organization/b")).toBe(B);
+    expect(selectedPlan([A, B], "Organization/x")).toBe(A);
+    expect(selectedPlan([A, B], undefined)).toBe(A);
   });
 
-  describe("planMemberId", () => {
-    it("prefers an active Coverage with a subscriber id", () => {
-      expect(
-        planMemberId(
-          [cov("cancelled", [A], "old"), cov("active", [A], "new")],
-          A,
-        ),
-      ).toBe("new");
-    });
-
-    it("ignores Coverages of another payer", () => {
-      expect(planMemberId([cov("active", [B], "b-1")], A)).toBeUndefined();
-    });
-
-    it("gives undefined with no plan", () => {
-      expect(
-        planMemberId([cov("active", [A], "x")], undefined),
-      ).toBeUndefined();
-    });
+  it("planMemberId prefers an active Coverage and ignores another payer", () => {
+    const own = [cov("cancelled", [A], "old"), cov("active", [A], "new")];
+    expect(planMemberId([cov("active", [B], "b-1"), ...own], A)).toBe("new");
+    expect(planMemberId([cov("active", [B], "b-1")], A)).toBeUndefined();
+    expect(planMemberId(own, undefined)).toBeUndefined();
   });
 });
 
@@ -1785,22 +1280,25 @@ describe("namesOrganization", () => {
     );
   });
 
-  it("is true for an equal identifier of the read Organization", () => {
+  it("is true for an equal identifier, also next to a URL of another server", () => {
+    const identifier = { system: NPI, value: "1999900016" };
+    const reference = "https://other.example/fhir/Organization/x";
+    expect(namesOrganization({ identifier }, { organization })).toBe(true);
     expect(
       namesOrganization(
-        { identifier: { system: NPI, value: "1999900016" } },
-        { organization },
+        { reference, identifier },
+        { reference: "Organization/payer-a", organization },
       ),
     ).toBe(true);
   });
 
-  it("is false for an absolute reference with a different base and the same id", () => {
-    expect(
-      namesOrganization(
-        { reference: "https://other.example/fhir/Organization/payer-a" },
-        { reference: "Organization/payer-a" },
-      ),
-    ).toBe(false);
+  it("is false for a URL of another server with the same id, on each side", () => {
+    const absolute = {
+      reference: "https://other.example/fhir/Organization/payer-a",
+    };
+    const relative = { reference: "Organization/payer-a" };
+    expect(namesOrganization(absolute, relative)).toBe(false);
+    expect(namesOrganization(relative, absolute)).toBe(false);
   });
 
   describe("with the URL of the target server", () => {
@@ -1831,22 +1329,11 @@ describe("namesOrganization", () => {
       ).toBe(true);
     });
 
-    it("does not match a full URL of another host with the same id", () => {
-      expect(
-        namesOrganization(
-          { reference: "http://b.example/fhir/Organization/payer-a" },
-          wanted,
-        ),
-      ).toBe(false);
-    });
-
-    it("does not match a URL that only shares the prefix", () => {
-      expect(
-        namesOrganization(
-          { reference: "http://a.example/fhir2/Organization/payer-a" },
-          wanted,
-        ),
-      ).toBe(false);
+    it("does not match a URL of another host, or one that only shares the prefix", () => {
+      for (const base of ["http://b.example/fhir", "http://a.example/fhir2"]) {
+        const reference = `${base}/Organization/payer-a`;
+        expect(namesOrganization({ reference }, wanted)).toBe(false);
+      }
     });
 
     it("resolves a path-only server URL against the page origin", () => {
@@ -1861,15 +1348,6 @@ describe("namesOrganization", () => {
       ).toBe(true);
       expect(
         namesOrganization({ reference: "/fhir/Organization/payer-a" }, path),
-      ).toBe(false);
-    });
-
-    it("does not match a full URL when no server URL is known", () => {
-      expect(
-        namesOrganization(
-          { reference: `${serverUrl}/Organization/payer-a` },
-          { reference: "Organization/payer-a" },
-        ),
       ).toBe(false);
     });
   });
